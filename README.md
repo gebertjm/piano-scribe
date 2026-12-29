@@ -11,6 +11,7 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Recognises 6/8, 9/8 and 12/8 as well as 2/4, 3/4 and 4/4. The time signature can be changed with one tap.
 - Writes sheet music for both hands, with key signature, voices and ties. It follows playback, and saves as PDF or MusicXML.
 - Plays back the recording or the written notes, and exports WAV and MIDI (as played, or with bars for notation apps).
+- Can write an older recording down again from its audio, after the app has improved.
 - Offers updates with a button, and never restarts during a recording.
 - Works offline after first use.
 - Settings: checks for updates and opens the phone test.

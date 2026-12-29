@@ -15,6 +15,8 @@ export interface TranscribeOptions {
   /** Raises (above 0) or lowers how readily faint notes are accepted. */
   bias: number;
 }
+/** Fainter than any key a player can sound. The network gives such a loudness only to notes that were not played. */
+export const FAINTEST = 12;
 export const DEFAULTS: TranscribeOptions = { stepSeconds: 14, tuningCents: 0, bias: 2 };
 
 interface Event extends Note { hasOnset: boolean; hasOffset: boolean }
@@ -113,7 +115,8 @@ export class Transcriber {
   /** Notes so far. While recording, notes still sounding at the edge of the processed audio are included. */
   result(): Transcription {
     const all: Event[] = [];
-    for (const list of this.events.values()) {
+    for (const [pitch, every] of this.events) {
+      const list = pitch > 0 ? every.filter((e) => e.velocity >= FAINTEST) : every;
       let prev: Event | undefined;
       list.forEach((e, i) => {
         if (!e.hasOffset && i !== list.length - 1) return;

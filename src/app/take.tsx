@@ -69,6 +69,13 @@ export function TakeScreen({ id }: { id: string }) {
   };
   endTaps.current = tapping ? () => stopTapping(true) : undefined;
   const write = async (t: Take) => resume(t, t.pianoId ? (await listPianos()).find((p) => p.id === t.pianoId)?.offset : undefined);
+  /** Starts over from the audio, for a recording written down by an older version. */
+  const again = () => {
+    if (!confirm('Write this recording down again from its audio? Your corrections to it will be replaced.')) return;
+    const { result: _, rhythm: __, fifths: ___, tuning: ____, ...rest } = take!, t: Take = { ...rest, status: 'recorded' };
+    menu.current?.close(); pause(); setNotesMode(false); setFixing(false); setPicked(undefined); setUndo([]); setProblem(undefined);
+    void saveTake(t).then(() => setTake(t));
+  };
   const result: Transcription | undefined = take?.result ?? running?.result;
   const score = useMemo(() => (take?.truth && take.result ? compare(take.truth, take.result.notes) : undefined), [take]);
   const sheet = useMemo(() => (take?.rhythm && take.result ? writeScore(take.result, take.rhythm, take.fifths) : undefined), [take?.rhythm, take?.result, take?.fifths]);
@@ -185,7 +192,8 @@ export function TakeScreen({ id }: { id: string }) {
           <button class="btn" disabled={!sheet} onClick={() => keep(new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`)}>MusicXML, for notation apps</button>
           <div class="row"><button class="btn" disabled={!take.rhythm} onClick={() => keep(new Blob([toBarMidi(result!, take.rhythm!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name} with bars.mid`)}>MIDI with bars</button>
             <button class="btn" disabled={take.status !== 'done'} onClick={() => keep(new Blob([toMidi(result!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name}.mid`)}>MIDI as played</button></div>
-          <button class="btn" onClick={() => void loadAudio(id).then((a) => keep(toWav(a, RATE), `${name}.wav`))}>Save audio (WAV)</button>
+          <div class="row"><button class="btn" onClick={() => void loadAudio(id).then((a) => keep(toWav(a, RATE), `${name}.wav`))}>Save audio</button>
+            <button class="btn" disabled={take.status !== 'done' || beatBusy || making} onClick={again}>Write it again</button></div>
           <div class="row"><button class="btn quiet" style="color:var(--bad)" onClick={() => { if (confirm(`Delete “${take.title}” and its audio?`)) void deleteTake(id).then(() => go('/', true)); }}>Delete recording</button><button class="btn quiet" onClick={() => menu.current?.close()}>Close</button></div>
         </div>
       </dialog>

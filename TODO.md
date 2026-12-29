@@ -10,4 +10,6 @@
 - Key changes. The whole piece gets one key signature.
 - Loudness and pedal marks. Both are detected, but the sheet music does not show them.
 - Tuning key by key. Calibration corrects the overall pitch only.
-- Test on a real piano. Everything so far has been measured on simulated playing.
+- Listen three times and keep what two of them agree on. On thick simulated chords this removes about a fifth of the mistakes, but takes three times as long.
+- A finger slip just before a chord pushes the chord off its beat. Deleting the slip and pressing Beat, Auto fixes it.
+- Test on an acoustic piano. One digital piano has been tried, recorded on a phone.
