@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "bench": "tsx bench/bench.ts"
+    "bench": "tsx bench/bench.ts",
+    "bench:rhythm": "tsx bench/rhythm.ts"
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^6.0.0",

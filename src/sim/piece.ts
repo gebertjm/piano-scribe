@@ -36,6 +36,11 @@ export function composePiece(seed: number, bars = 8): ScoreNote[] {
 
 /** Plays a written piece the way a person might. Returns what a perfect transcription would contain. */
 export function perform(score: ScoreNote[], seed: number, loose: Looseness = LOOSE, bpm = 96): Note[] {
+  return performWithBeats(score, seed, loose, bpm).notes;
+}
+
+/** As `perform`, also saying when each beat fell and which beat each note was written on. */
+export function performWithBeats(score: ScoreNote[], seed: number, loose: Looseness = LOOSE, bpm = 96): { notes: (Note & { beat: number })[]; beats: number[] } {
   const r = new Random(seed + 1000), beats = Math.ceil(Math.max(...score.map((n) => n.beat + n.beats))) + 1;
   const at = [0.5];
   let d = 60 / bpm;
@@ -45,8 +50,9 @@ export function perform(score: ScoreNote[], seed: number, loose: Looseness = LOO
     at.push(at[b] + d + (r.next() < loose.hesitation ? 0.3 + 0.7 * r.next() : 0));
   }
   const time = (x: number) => { const i = Math.min(at.length - 2, Math.floor(x)); return at[i] + (x - i) * (at[i + 1] - at[i]); };
-  return score.map((n) => {
+  const notes = score.map((n) => {
     const start = Math.max(0, time(n.beat) + loose.jitter * r.normal());
-    return { start, end: Math.max(start + 0.08, time(n.beat + n.beats) - 0.03), pitch: n.pitch, velocity: n.velocity };
+    return { start, end: Math.max(start + 0.08, time(n.beat + n.beats) - 0.03), pitch: n.pitch, velocity: n.velocity, beat: n.beat };
   }).sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+  return { notes, beats: at };
 }

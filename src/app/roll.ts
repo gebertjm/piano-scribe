@@ -1,4 +1,5 @@
 import type { Note, Pedal } from '../engine/types';
+import type { Rhythm } from '../timing/beats';
 
 export const INK = { ground: '#101113', line: '#24262a', white: '#e9e6df', black: '#1a1b1e', brass: '#d9a648', dim: '#7d6231', felt: '#b3202e', missed: '#ff6b6b', pedal: '#4f9a94', text: '#9a9c9f' };
 
@@ -53,6 +54,20 @@ export function drawKeyboard(g: CanvasRenderingContext2D, keys: Key[], top: numb
       g.fillText('C' + (k.midi / 12 - 1), k.x + kw / 2, y + kh - 5);
     }
   }
+}
+
+/** Beat and bar lines, with stretches where the beat is doubtful shaded. */
+export function drawBars(g: CanvasRenderingContext2D, r: Rhythm, v: Pick<RollView, 'yOf' | 'from' | 'to' | 'width' | 'height'>): void {
+  g.save(); g.beginPath(); g.rect(0, 0, v.width, v.height); g.clip(); g.textAlign = 'left'; g.font = '600 12px "Instrument Sans Variable", sans-serif';
+  r.beats.forEach((t, i) => {
+    const next = r.beats[i + 1] ?? t;
+    if (next < v.from || t > v.to) return;
+    const y = v.yOf(t), k = i - r.firstDownbeat, bar = ((k % r.beatsPerBar) + r.beatsPerBar) % r.beatsPerBar === 0;
+    if (r.confidence[i] < 0.45) { g.fillStyle = 'rgba(179, 32, 46, 0.13)'; g.fillRect(0, v.yOf(next), v.width, y - v.yOf(next)); }
+    g.fillStyle = bar ? '#7b7e84' : INK.line; g.fillRect(0, y - (bar ? 1 : 0), v.width, bar ? 1.5 : 1);
+    if (bar) { g.fillStyle = INK.text; g.fillText(String(Math.floor(k / r.beatsPerBar) + 1 + (r.firstDownbeat ? 1 : 0)), 8, y - 6); }
+  });
+  g.restore();
 }
 
 export interface RollView { notes: Note[]; pedals: Pedal[]; missed?: Note[]; keys: Key[]; yOf(t: number): number; from: number; to: number; height: number; width: number }

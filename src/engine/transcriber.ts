@@ -15,7 +15,7 @@ export interface TranscribeOptions {
   /** Raises (above 0) or lowers how readily faint notes are accepted. */
   bias: number;
 }
-export const DEFAULTS: TranscribeOptions = { stepSeconds: 12, tuningCents: 0, bias: 2 };
+export const DEFAULTS: TranscribeOptions = { stepSeconds: 14, tuningCents: 0, bias: 2 };
 
 interface Event extends Note { hasOnset: boolean; hasOffset: boolean }
 

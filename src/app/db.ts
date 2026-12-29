@@ -1,6 +1,7 @@
 import { openDB, type DBSchema } from 'idb';
 import type { PianoProfile } from '../calibration/profile';
 import type { Note, Transcription } from '../engine/types';
+import type { Rhythm } from '../timing/beats';
 
 export interface Take {
   id: string;
@@ -13,6 +14,8 @@ export interface Take {
   /** Tuning that was corrected for, and where the figure came from. */
   tuning?: { cents: number; source: 'piano' | 'estimated' };
   result?: Transcription;
+  /** Beats and bars, once worked out or corrected by the player. */
+  rhythm?: Rhythm;
   /** For simulated takes: the notes that were really played. */
   truth?: Note[];
 }

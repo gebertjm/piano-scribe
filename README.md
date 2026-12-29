@@ -6,12 +6,13 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Records with the phone's speech filters off, and saves audio as it arrives so an interrupted take can be recovered.
 - Writes down notes, loudness and pedal in 16-second segments while you are still playing.
 - Calibrates a piano from 17 single keys. Without calibration, overall tuning is judged from the music (up to 50 cents either way).
-- Plays back the recording or the written notes, and exports MIDI and WAV.
+- Finds beats and bars in unevenly timed playing. The player can correct them, or tap the beat while listening back.
+- Plays back the recording or the written notes, and exports WAV and MIDI (as played, or with bars for notation apps).
 - Works offline after first use.
 - Phone test: measures transcription speed, and scores the app against a simulated piano.
 
 ## Not built yet
-Rhythm, bars and sheet music. The MIDI export keeps the timing exactly as played.
+Sheet music on screen, left/right hand split, swing, and passages without a pulse. A long hesitation may be written as an extra beat.
 
 ## Run
 ```
@@ -19,6 +20,7 @@ npm install
 npm run dev        # http://localhost:5173 (the microphone works on localhost or https only)
 npm run build      # output in dist/
 npm test           # includes a note-for-note check against the original Python model
+npm run bench:rhythm -- --errors   # rhythm reading on known pieces
 npm run bench      # accuracy on simulated phone recordings; see bench/bench.ts for options
 ```
 
@@ -36,6 +38,7 @@ A Worker with static assets, set up by `wrangler.jsonc`. In Cloudflare: Workers 
 
 ## Layout
 - `src/engine` transcription, free of browser code: audio features, note decoding, segment joining
+- `src/timing` beats, bars and written rhythm
 - `src/calibration` key-by-key tuning measurement and piano profiles
 - `src/sim` simulated piano, room, phone microphone and loose playing, plus scoring
 - `src/app` screens, recording, storage, workers
