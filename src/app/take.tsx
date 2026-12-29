@@ -50,7 +50,7 @@ export function TakeScreen({ id }: { id: string }) {
   const work = async (tapped?: number[]) => {
     setBeatBusy(true);
     try {
-      const r = await readRhythm(take!.result!.notes, tapped, tapped ? take!.rhythm?.beatsPerBar : undefined);
+      const r = await readRhythm(take!.result!.notes, tapped, tapped ? take!.rhythm : undefined);
       if (r) change({ rhythm: r }); else if (tapped) setProblem('There were too few taps to follow.');
     } catch (e) { setProblem((e as Error).message); }
     setBeatBusy(false);
@@ -162,7 +162,7 @@ export function TakeScreen({ id }: { id: string }) {
             <div class="toggle" role="group" aria-label="What to fix"><button aria-pressed={tab === 'beat'} onClick={() => setTab('beat')}>Beat</button><button aria-pressed={tab === 'notes'} disabled={beatBusy} onClick={() => { setTab('notes'); setView('sheet'); }}>Notes</button></div>
             <button class="btn quiet strong" onClick={() => { setFixing(false); setPicked(undefined); }}>Done</button>
           </div>
-          {tab === 'beat' ? <BeatTools rhythm={take.rhythm} busy={beatBusy} fifths={take.fifths} found={findKey(result!.notes).fifths} onKey={(fifths) => change({ fifths })} onChange={(rhythm) => change({ rhythm })} onTap={() => void startTapping()} onAuto={() => void work()} />
+          {tab === 'beat' ? <BeatTools notes={result!.notes} rhythm={take.rhythm} busy={beatBusy} fifths={take.fifths} found={findKey(result!.notes).fifths} onKey={(fifths) => change({ fifths })} onChange={(rhythm) => change({ rhythm })} onTap={() => void startTapping()} onAuto={() => void work()} />
             : <NoteTools notes={result!.notes} pedals={result!.pedals} score={sheet!} rhythm={take.rhythm} picked={picked} hand={picked === undefined ? 0 : sheet!.hands[picked]} name={picked === undefined ? '' : pitchName(result!.notes[picked].pitch, sheet!.key)} onPick={pick} onEdit={edit} />}
         </section>}
         <div class="transport">

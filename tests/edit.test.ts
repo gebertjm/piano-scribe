@@ -4,7 +4,7 @@ import { toMusicXml } from '../src/notation/musicxml';
 import { writeScore, written } from '../src/notation/score';
 import { LOOSE, performWithBeats } from '../src/sim/piece';
 import { Random } from '../src/sim/random';
-import { repertoire } from '../src/sim/repertoire';
+import { compoundPieces, repertoire } from '../src/sim/repertoire';
 import type { Note, Pedal } from '../src/engine/types';
 import { findRhythm, retime, type Rhythm } from '../src/timing/beats';
 
@@ -49,7 +49,7 @@ describe('lengths', () => {
   const whole = (e: { notes: Note[]; rhythm: Rhythm }) => { const s = page(e); for (const b of s.bars) for (const v of b.voices) expect(v.pieces.reduce((a, p) => a + p.length, 0)).toBe(b.length); return s; };
   test('longer and shorter always do what they say, or are not offered', () => {
     let offered = 0;
-    for (const w of repertoire(72)) {
+    for (const w of [...repertoire(72), ...compoundPieces(72)]) {
       const { notes } = performWithBeats(w.notes, 5, LOOSE, w.bpm), rhythm = findRhythm(notes)!, s = page({ notes, rhythm });
       for (let i = 0; i < notes.length; i += 9) for (const by of [1, -1] as const) {
         const e = changeLength(notes, p0, rhythm, s, i, by), was = written(s, i);
@@ -57,7 +57,7 @@ describe('lengths', () => {
         offered++;
         const after = whole(e), now = written(after, i)!;
         expect((now.length - was!.length) * by).toBeGreaterThan(0);
-        expect(lengthName(now.length)).not.toMatch(/beats/);
+        expect(lengthName(now.length, rhythm.compound)).not.toMatch(/beats|\./);
         // Nothing disappears, and no other note starts elsewhere.
         for (const k of [i - 1, i + 1]) if (written(s, k)) expect(written(after, k)?.at).toBe(written(s, k)!.at);
       }

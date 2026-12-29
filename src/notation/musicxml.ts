@@ -1,8 +1,12 @@
-import { BEAT, type Bar, type Piece, type Score, type Voice } from './score';
+import { BEAT, quarterOf, type Bar, type Piece, type Score, type Voice } from './score';
 
 const TYPES: Record<number, [type: string, dots: number, flags: number]> = {
   96: ['whole', 0, 0], 72: ['half', 1, 0], 48: ['half', 0, 0], 36: ['quarter', 1, 0], 24: ['quarter', 0, 0], 18: ['eighth', 1, 1], 12: ['eighth', 0, 1], 9: ['16th', 1, 2], 6: ['16th', 0, 2], 3: ['32nd', 0, 3],
   16: ['quarter', 0, 0], 8: ['eighth', 0, 1], 4: ['16th', 0, 2],
+};
+/** In 6/8, where a beat is a dotted quarter. Nothing needs a triplet sign. */
+const COMPOUND: typeof TYPES = {
+  96: ['whole', 1, 0], 48: ['half', 1, 0], 24: ['quarter', 1, 0], 16: ['quarter', 0, 0], 12: ['eighth', 1, 1], 8: ['eighth', 0, 1], 6: ['16th', 1, 2], 4: ['16th', 0, 2], 2: ['32nd', 0, 3],
 };
 const triplet = (d: number): boolean => d % 3 !== 0;
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`).replace(/[^\t\n\r\u0020-\uFFFD\u{10000}-\u{10FFFF}]/gu, '');
@@ -22,16 +26,16 @@ function groups(pieces: Piece[], want: (p: Piece) => boolean, halves: boolean): 
   return out;
 }
 
-function voiceXml(v: Voice, bar: Bar, two: boolean): string {
-  const { pieces } = v, tuplet = new Map<number, string>(), beams = new Map<number, string>();
-  for (const g of groups(pieces, (p) => triplet(p.length), true)) {
+function voiceXml(v: Voice, bar: Bar, two: boolean, compound: boolean): string {
+  const { pieces } = v, TYPE = compound ? COMPOUND : TYPES, tuplet = new Map<number, string>(), beams = new Map<number, string>();
+  for (const g of groups(pieces, (p) => !compound && triplet(p.length), true)) {
     tuplet.set(g[0], '<tuplet type="start" number="1" bracket="yes"/>');
     const end = g[g.length - 1];
     tuplet.set(end, (end === g[0] ? tuplet.get(end)! : '') + '<tuplet type="stop" number="1"/>');
   }
-  for (const g of groups(pieces, (p) => p.heads.length > 0 && TYPES[p.length][2] > 0, false)) {
+  for (const g of groups(pieces, (p) => p.heads.length > 0 && TYPE[p.length][2] > 0, false)) {
     if (g.length < 2) continue;
-    const flags = g.map((i) => TYPES[pieces[i].length][2]);
+    const flags = g.map((i) => TYPE[pieces[i].length][2]);
     g.forEach((i, k) => {
       let s = '';
       for (let level = 1; level <= flags[k]; level++) {
@@ -44,7 +48,7 @@ function voiceXml(v: Voice, bar: Bar, two: boolean): string {
   const voice = `<voice>${v.staff * 4 + v.voice + 1}</voice>`, staff = `<staff>${v.staff + 1}</staff>`, stem = two ? `<stem>${v.voice ? 'down' : 'up'}</stem>` : '';
   return pieces.map((p, i) => {
     if (!p.heads.length && p.length === bar.length) return `<note${p.hidden ? ' print-object="no"' : ''}><rest measure="yes"/><duration>${p.length}</duration>${voice}${staff}</note>`;
-    const [type, dots] = TYPES[p.length], mod = triplet(p.length) ? '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>' : '';
+    const [type, dots] = TYPE[p.length], mod = !compound && triplet(p.length) ? '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>' : '';
     const look = `${voice}<type>${type}</type>${'<dot/>'.repeat(dots)}${mod}`, tup = tuplet.get(i) ?? '';
     if (!p.heads.length) return `<note${p.hidden ? ' print-object="no"' : ''}><rest/><duration>${p.length}</duration>${look}${staff}${tup ? `<notations>${tup}</notations>` : ''}</note>`;
     const grace = p.graces.map((g) => `<note><grace slash="yes"/>${pitchXml(g)}${voice}<type>eighth</type>${stem}${staff}</note>`).join('');
@@ -58,8 +62,8 @@ function voiceXml(v: Voice, bar: Bar, two: boolean): string {
 /** MusicXML, which MuseScore, Dorico, Sibelius and Finale can all open. */
 export function toMusicXml(s: Score, title: string): string {
   const bars = s.bars.map((bar, i) => {
-    const head = i ? '' : `<attributes><divisions>${BEAT}</divisions><key><fifths>${s.key.fifths}</fifths><mode>${s.key.minor ? 'minor' : 'major'}</mode></key><time><beats>${s.beatsPerBar}</beats><beat-type>4</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes><direction placement="above"><direction-type><metronome parentheses="no"><beat-unit>quarter</beat-unit><per-minute>${s.bpm}</per-minute></metronome></direction-type><staff>1</staff><sound tempo="${s.bpm}"/></direction>`;
-    const body = bar.voices.map((v) => voiceXml(v, bar, bar.voices.filter((w) => w.staff === v.staff).length > 1)).join(`<backup><duration>${bar.length}</duration></backup>`);
+    const head = i ? '' : `<attributes><divisions>${quarterOf(s.compound)}</divisions><key><fifths>${s.key.fifths}</fifths><mode>${s.key.minor ? 'minor' : 'major'}</mode></key><time><beats>${s.compound ? s.beatsPerBar * 3 : s.beatsPerBar}</beats><beat-type>${s.compound ? 8 : 4}</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes><direction placement="above"><direction-type><metronome parentheses="no"><beat-unit>quarter</beat-unit>${s.compound ? '<beat-unit-dot/>' : ''}<per-minute>${s.bpm}</per-minute></metronome></direction-type><staff>1</staff><sound tempo="${s.compound ? s.bpm * 1.5 : s.bpm}"/></direction>`;
+    const body = bar.voices.map((v) => voiceXml(v, bar, bar.voices.filter((w) => w.staff === v.staff).length > 1, s.compound)).join(`<backup><duration>${bar.length}</duration></backup>`);
     return `<measure number="${bar.number}"${bar.pickup ? ' implicit="yes"' : ''}>${head}${body}${i === s.bars.length - 1 ? '<barline location="right"><bar-style>light-heavy</bar-style></barline>' : ''}</measure>`;
   }).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>

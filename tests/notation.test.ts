@@ -3,11 +3,11 @@ import { spell } from '../src/notation/key';
 import { toMusicXml } from '../src/notation/musicxml';
 import { BEAT, symbols, writeScore } from '../src/notation/score';
 import { LOOSE, performWithBeats } from '../src/sim/piece';
-import { repertoire } from '../src/sim/repertoire';
-import { findRhythm, retime, TICKS, type Rhythm } from '../src/timing/beats';
+import { compoundPieces, repertoire } from '../src/sim/repertoire';
+import { findRhythm, retime, setMeter, TICKS, type Rhythm } from '../src/timing/beats';
 
-const all = [61, 62, 63].flatMap((seed) => repertoire(seed).map((w, k) => ({ w, ...performWithBeats(w.notes, seed * 7 + k, LOOSE, w.bpm) })));
-const known = (p: (typeof all)[number]): Rhythm => ({ beats: p.beats, beatsPerBar: p.w.beatsPerBar, firstDownbeat: 0, position: p.notes.map((n) => Math.round(n.beat * TICKS)), confidence: p.beats.map(() => 1) });
+const all = [61, 62, 63].flatMap((seed) => [...repertoire(seed), ...compoundPieces(seed)].map((w, k) => ({ w, ...performWithBeats(w.notes, seed * 7 + k, LOOSE, w.bpm) })));
+const known = (p: (typeof all)[number]): Rhythm => ({ beats: p.beats, beatsPerBar: p.w.beatsPerBar, compound: p.w.compound, firstDownbeat: 0, position: p.notes.map((n) => Math.round(n.beat * TICKS)), confidence: p.beats.map(() => 1) });
 const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 
 test('gives notes to the hand that played them', () => {
@@ -38,7 +38,7 @@ describe('every bar', () => {
   };
   test('adds up, and keeps the notes, with the rhythm found', () => { for (const p of all) sound(p, findRhythm(p.notes)!); });
   test('adds up after every correction', () => {
-    for (const p of all.slice(0, 7)) for (const c of ['halve', 'double', 'shift', { beatsPerBar: 2 }, { beatsPerBar: 3 }] as const) { const r = retime(findRhythm(p.notes)!, c); sound(p, r); sound(p, retime(r, 'halve')); }
+    for (const p of all.slice(0, 14)) for (const c of ['halve', 'double', 'shift', { beatsPerBar: 2 }, { beatsPerBar: 3 }, { beatsPerBar: 2, compound: true }, { beatsPerBar: 4, compound: true }] as const) { const f = findRhythm(p.notes)!, r = typeof c === 'string' ? retime(f, c) : setMeter(f, p.notes, c); sound(p, r); sound(p, retime(r, 'halve')); }
   });
 });
 test('lengths always split into symbols that exist', () => {
@@ -46,6 +46,14 @@ test('lengths always split into symbols that exist', () => {
     if (unit === 3 || (at % BEAT) % 8 === 0) for (const d of symbols(at, n, rest)) expect([96, 72, 48, 36, 24, 18, 12, 9, 6, 3, 16, 8, 4]).toContain(d);
     expect(symbols(at, n, rest).reduce((a, b) => a + b, 0)).toBe(n);
   }
+});
+test('6/8 lengths always split into symbols that exist, without crossing a beat unseen', () => {
+  for (let at = 0; at < 96; at += 2) for (let n = 2; at + n <= 96; n += 2) for (const rest of [false, true]) {
+    let t = at;
+    for (const d of symbols(at, n, rest, true)) { expect([96, 48, 24, 16, 12, 8, 6, 4, 2]).toContain(d); if (t % BEAT) expect((t % BEAT) + d).toBeLessThanOrEqual(BEAT); if (rest) expect(d).not.toBe(12); t += d; }
+    expect(t).toBe(at + n);
+  }
+  expect([symbols(0, 16, false, true), symbols(16, 8, true, true), symbols(0, 48, false, true), symbols(0, 12, false, true), symbols(8, 16, true, true), symbols(12, 12, false, true)]).toEqual([[16], [8], [48], [12], [8, 8], [12]]);
 });
 test('notes held by the pedal are not written as held', () => {
   const notes = Array.from({ length: 16 }, (_, i) => ({ start: 0.5 + i * 0.3, end: 0.5 + (Math.floor(i / 8) + 1) * 2.4, pitch: 48 + [0, 4, 7, 12, 16, 12, 7, 4][i % 8], velocity: 60 }));

@@ -10,12 +10,18 @@ export interface Rhythm {
   /** Time of every beat, in seconds. The first bar starts at `beats[firstDownbeat]`. */
   beats: number[];
   beatsPerBar: number;
+  /** Each beat is a dotted quarter that splits into three eighths, so two in a bar is 6/8. */
+  compound?: true;
   firstDownbeat: number;
   /** Where each note belongs, in ticks from the first beat. Can be a fraction after halving the beat. Same order as the notes given. */
   position: number[];
   /** 0 to 1 for each beat: how well the playing around it fits the rhythm found. */
   confidence: number[];
 }
+
+/** How the music is counted. */
+export interface Meter { beatsPerBar: number; compound?: boolean }
+export const meterName = (m: Meter): string => (m.compound ? `${m.beatsPerBar * 3}/8` : `${m.beatsPerBar}/4`);
 
 const PHASES = [0, 3, 4, 6, 8, 9];
 const STEP = 0.035, SLOWEST = 38, FASTEST = 200, BINS = Math.floor(Math.log(FASTEST / SLOWEST) / STEP) + 1;
@@ -120,9 +126,13 @@ function beatTimes(s: Strike[], p: Placement): number[] {
 
 /** Weights of the clues for where bars start, fitted on simulated performances. */
 export const BARS = { accent: 0.79, deep: 1.47, turn: 0.45, turn2: 1.56, bass: 0.46, long: 0.6, four: 0.12, two: -0.73, start: 0.17 };
+/** The same for music counted in eighths, then what tells 6/8 from other meters (bench/tune-compound.ts). */
+export const EIGHTHS = { accent: 0.408, deep: 0.0573, turn: 0.00809, turn2: -0.0882, bass: 0.0997, long: 2.35, nine: -1, twelve: -0.212, start: 0.87, beat: 0.738, bias: -0.0824, clearer: 0.208, tempo: 0.375, centre: 59.9, finer: 1.72, third: 5.73, moves: 8.18, rival: 2.85, split: 2.19, triple: -6.34 };
 
-/** Chooses how many beats make a bar and where bars start, from bass notes, chord changes and weight. */
-export function findBars(s: Strike[], ticks: number[], notes: Note[], beatCount: number, only?: number): { beatsPerBar: number; firstDownbeat: number } {
+type Clue = 'accent' | 'deep' | 'turn' | 'turn2' | 'bass' | 'long';
+type Clues = Record<Clue, number>[];
+/** What each beat has that the start of a bar often has. Harmony is compared `near` and `far` beats each way. */
+function clues(s: Strike[], ticks: number[], notes: Note[], beatCount: number, near: number, far: number): Clues {
   const weight = new Float64Array(beatCount), chroma = Array.from({ length: beatCount }, () => new Float64Array(12)), bass = new Float64Array(beatCount).fill(NaN), long = new Float64Array(beatCount);
   const span = s.length > 1 ? (s[s.length - 1].time - s[0].time) / Math.max(1, beatCount - 1) : 1;
   s.forEach((x, i) => {
@@ -147,26 +157,96 @@ export function findBars(s: Strike[], ticks: number[], notes: Note[], beatCount:
     return na && nb ? 1 - dot / Math.sqrt(na * nb) : 0;
   };
   let under = NaN;
-  const score = Array.from({ length: beatCount }, (_, b) => {
+  return Array.from({ length: beatCount }, (_, b) => {
     // A new low note, compared with the one before it.
     const low = bass[b] <= deep + 7, fresh = low && bass[b] !== under ? 1 : 0;
     if (low) under = bass[b];
-    return BARS.accent * weight[b] + BARS.turn * turn(b, 1) + BARS.turn2 * turn(b, 2) + (bass[b] <= deep ? BARS.deep : 0) + BARS.bass * fresh + BARS.long * long[b];
+    return { accent: weight[b], turn: turn(b, near), turn2: turn(b, far), deep: bass[b] <= deep ? 1 : 0, bass: fresh, long: long[b] };
   });
-  const mean = score.reduce((a, b) => a + b, 0) / beatCount, sd = Math.sqrt(score.reduce((a, b) => a + (b - mean) ** 2, 0) / beatCount) || 1;
-  let best = { beatsPerBar: only ?? 4, firstDownbeat: 0, v: -Infinity };
-  for (const m of only ? [only] : [2, 3, 4]) for (let o = 0; o < m; o++) {
-    let sum = 0, n = 0;
-    for (let b = o; b < beatCount; b += m) { sum += score[b]; n++; }
-    if (!n) continue;
-    // How far bar starts stand out, judged against how often chance would do the same.
-    const v = ((sum / n - mean) / sd) * Math.sqrt((n * beatCount) / Math.max(1, beatCount - n)) + (m === 4 ? BARS.four : m === 2 ? BARS.two : 0) + (o === 0 ? BARS.start : 0);
-    if (v > best.v) best = { beatsPerBar: m, firstDownbeat: o, v };
-  }
-  return { beatsPerBar: best.beatsPerBar, firstDownbeat: best.firstDownbeat };
+}
+const weigh = (c: Clues, w: Record<Clue, number>): number[] => c.map((x) => w.accent * x.accent + w.turn * x.turn + w.turn2 * x.turn2 + w.deep * x.deep + w.bass * x.bass + w.long * x.long);
+
+/** How far every `m`th beat from `o` stands out, judged against how often chance would do the same. */
+function standsOut(score: number[], m: number, o: number): number {
+  const count = score.length, mean = score.reduce((a, b) => a + b, 0) / count, sd = Math.sqrt(score.reduce((a, b) => a + (b - mean) ** 2, 0) / count) || 1;
+  let sum = 0, n = 0;
+  for (let b = o; b < count; b += m) { sum += score[b]; n++; }
+  return n ? ((sum / n - mean) / sd) * Math.sqrt((n * count) / Math.max(1, count - n)) : -Infinity;
 }
 
-function finish(s: Strike[], p: Placement, notes: Note[], beats: number[], beatsPerBar?: number): Rhythm {
+/** Chooses how many beats make a bar and where bars start, from bass notes, chord changes and weight. */
+export function findBars(s: Strike[], ticks: number[], notes: Note[], beatCount: number, only?: number): { beatsPerBar: number; firstDownbeat: number; clear: number } {
+  const score = weigh(clues(s, ticks, notes, beatCount, 1, 2), BARS);
+  let best = { beatsPerBar: only ?? 4, firstDownbeat: 0, clear: -Infinity };
+  for (const m of only ? [only] : [2, 3, 4]) for (let o = 0; o < m; o++) {
+    const clear = standsOut(score, m, o) + (m === 4 ? BARS.four : m === 2 ? BARS.two : 0) + (o === 0 ? BARS.start : 0);
+    if (clear > best.clear) best = { beatsPerBar: m, firstDownbeat: o, clear };
+  }
+  return best;
+}
+
+/** Ticks of a rhythm that one eighth takes, if its beats were really eighths, quarters or dotted quarters. */
+const EIGHTH = [12, 6, 4];
+export interface Regrouping { /** Ticks in an eighth, in the rhythm as it stands. */ eighth: number; /** Where the first new beat falls, in the same ticks. */ from: number; beatsPerBar: number; firstDownbeat: number; score: number }
+
+interface Counting { eighth: number; base: number; clues: Clues; bpm: number; finer: number; third: number }
+/** The ways this rhythm could be counted in dotted quarters, with what speaks for each. */
+export function countings(s: Strike[], ticks: number[], notes: Note[], beats: number[]): Counting[] {
+  const first = Math.min(...ticks), last = Math.max(...ticks), gaps = beats.slice(1).map((t, i) => t - beats[i]).sort((a, b) => a - b), beat = gaps[gaps.length >> 1] ?? 0.6;
+  // Beats already split in three speak for 6/8.
+  const inside = ticks.filter((t) => t % TICKS), third = inside.length ? inside.filter((t) => t % 4 === 0).length / inside.length : 0;
+  return EIGHTH.map((eighth) => {
+    const base = Math.floor(first / eighth) * eighth, at = ticks.map((t) => ((t - base) / eighth) * TICKS);
+    return {
+      eighth, base, clues: clues(s, at, notes, Math.max(2, Math.floor((last - base) / eighth) + 1), 3, 6), bpm: 60 / ((beat * eighth * 3) / TICKS),
+      finer: at.filter((t) => Math.abs(t % TICKS) > 0.01).length / at.length, third: eighth === 4 ? third * Math.min(1, inside.length / beats.length) : -third,
+    };
+  });
+}
+
+/** Finds the best way to count in dotted quarters. A score above zero means it beats the way the music is counted now. */
+export function findCompound(ways: Counting[], clear: number, only?: number): Regrouping {
+  const W = EIGHTHS;
+  let best: Regrouping = { eighth: 4, from: 0, beatsPerBar: only ?? 2, firstDownbeat: 0, score: -Infinity };
+  for (const w of ways) {
+    // Eighths in pairs carry their weight every two, not every three.
+    const score = weigh(w.clues, W), pairs = w.eighth === 6 ? Math.max(standsOut(score, 2, 0), standsOut(score, 2, 1)) : 0;
+    const fit = W.bias + (w.eighth === 6 ? W.split : w.eighth === 4 ? W.triple : 0) - W.tempo * Math.log2(w.bpm / W.centre) ** 2 - W.finer * w.finer + W.third * w.third;
+    for (let p = 0; p < 3; p++) {
+      const pulse = standsOut(score, 3, p);
+      for (const m of only ? [only] : [2, 3, 4]) for (let k = 0; k < m; k++) {
+        const o = k * 3 + p;
+        // Harmony tends to last a whole bar of 6/8, but changes every three in a waltz.
+        let still = 0, n = 0;
+        w.clues.forEach((c, b) => { if (b % 3 === p && b % (m * 3) !== o) { still += c.turn; n++; } });
+        const v = standsOut(score, m * 3, o) + W.beat * pulse - W.rival * pairs + (m === 3 ? W.nine : m === 4 ? W.twelve : 0) + (o === 0 ? W.start : 0) - W.moves * (n ? still / n : 0), total = W.clearer * (v - clear) + fit;
+        if (total > best.score) best = { eighth: w.eighth, from: w.base + (p ? p - 3 : 0) * w.eighth, beatsPerBar: m, firstDownbeat: (k + (p ? 1 : 0)) % m, score: total };
+      }
+    }
+  }
+  return best;
+}
+
+/** Counts the same music in beats of another length. `size` and `from` are in ticks of the rhythm as it stands. */
+function regroup(r: Rhythm, notes: Note[], size: number, from: number, meter: { beatsPerBar: number; firstDownbeat: number; compound?: true }): Rhythm {
+  const position = r.position.map((p) => ((p - from) * TICKS) / size), last = Math.max(...position), n = r.beats.length, struck = new Map<number, number[]>();
+  notes.forEach((x, i) => { const l = struck.get(r.position[i]); if (l) l.push(x.start); else struck.set(r.position[i], [x.start]); });
+  const timeOf = (t: number) => {
+    const on = struck.get(t)?.sort((a, b) => a - b);
+    if (on) return on[on.length >> 1];
+    const b = Math.max(0, Math.min(n - 2, Math.floor(t / TICKS)));
+    return r.beats[b] + (t / TICKS - b) * (r.beats[b + 1] - r.beats[b]);
+  };
+  const beats: number[] = [], confidence: number[] = [];
+  for (let b = 0; b < 2 || (b - 1) * TICKS < last; b++) {
+    const t = from + b * size, i = Math.max(0, Math.min(n - 1, Math.floor(t / TICKS))), j = Math.max(i + 1, Math.min(n, Math.ceil((t + size) / TICKS))), mine = r.confidence.slice(i, j);
+    beats.push(Math.max(timeOf(t), b ? beats[b - 1] + 0.05 : -Infinity)); confidence.push(mine.reduce((a, c) => a + c, 0) / Math.max(1, mine.length));
+  }
+  return { beats, confidence, position, ...meter };
+}
+export const counted = (r: Rhythm, notes: Note[], g: Regrouping): Rhythm => regroup(r, notes, g.eighth * 3, g.from, { beatsPerBar: g.beatsPerBar, firstDownbeat: g.firstDownbeat, compound: true });
+
+function finish(s: Strike[], p: Placement, notes: Note[], beats: number[], meter?: Meter, tapped = false): Rhythm {
   const position = new Array<number>(notes.length).fill(0), strain = beats.map(() => 0), hits = beats.map(() => 0);
   s.forEach((x, i) => {
     for (const k of x.notes) position[k] = p.ticks[i];
@@ -178,22 +258,27 @@ function finish(s: Strike[], p: Placement, notes: Note[], beats: number[], beats
     for (let j = Math.max(0, b - 2); j <= Math.min(beats.length - 1, b + 2); j++) { c += strain[j]; h += hits[j]; }
     return h ? Math.max(0, Math.min(1, 1.35 - c / h / 4)) : 1;
   });
-  return { beats, position, confidence, ...findBars(s, p.ticks, notes, beats.length, beatsPerBar) };
+  const { clear, ...bars } = findBars(s, p.ticks, notes, beats.length, meter?.compound ? undefined : meter?.beatsPerBar || undefined), plain: Rhythm = { beats, position, confidence, ...bars };
+  if (meter && !meter.compound) return plain;
+  // Beats the player tapped are theirs: they may split in three, but are not regrouped. Fast taps for 6/8 are its eighths.
+  const pace = ((beats.length - 1) * 60) / (beats[beats.length - 1] - beats[0]), ways = countings(s, p.ticks, notes, beats).filter((w) => !tapped || w.eighth === (meter && pace > 130 ? 12 : 4));
+  const g = findCompound(ways, clear, meter?.beatsPerBar);
+  return (meter || g.score > 0) ? counted(plain, notes, g) : plain;
 }
 
 /** Works out beats, bars and written rhythm from notes played at a natural, uneven pace. */
-export function findRhythm(notes: Note[], beatsPerBar?: number): Rhythm | undefined {
+export function findRhythm(notes: Note[], meter?: Meter): Rhythm | undefined {
   const s = strikes(notes);
   if (s.length < 4) return undefined;
   const p = place(s);
-  return finish(s, p, notes, beatTimes(s, p), beatsPerBar);
+  return finish(s, p, notes, beatTimes(s, p), meter);
 }
 
 /**
  * Rhythm from beats the player tapped while listening back. Taps are allowed to be a little early or
  * late: the usual lag is removed, then each tap moves to a strike close by.
  */
-export function rhythmFromTaps(notes: Note[], taps: number[], beatsPerBar?: number): Rhythm | undefined {
+export function rhythmFromTaps(notes: Note[], taps: number[], meter?: Meter): Rhythm | undefined {
   const s = strikes(notes);
   if (s.length < 2 || taps.length < 2) return undefined;
   const sorted = [...taps].sort((a, b) => a - b).filter((t, i, a) => i === 0 || t - a[i - 1] > 0.15);
@@ -208,31 +293,43 @@ export function rhythmFromTaps(notes: Note[], taps: number[], beatsPerBar?: numb
   const lead = beats[1] - beats[0], tail = beats[beats.length - 1] - beats[beats.length - 2];
   while (beats[0] > s[0].time + 0.06) beats.unshift(beats[0] - lead);
   while (beats[beats.length - 1] < s[s.length - 1].time) beats.push(beats[beats.length - 1] + tail);
-  const ticks = new Array<number>(s.length), cost = new Array<number>(s.length).fill(0), period = new Array<number>(s.length);
-  for (let b = 0, i = 0; b < beats.length; b++) {
-    const len = b + 1 < beats.length ? beats[b + 1] - beats[b] : tail, mine: number[] = [];
-    while (i < s.length && (b + 1 === beats.length || s[i].time < beats[b + 1] - 0.02)) mine.push(i++);
-    // Within one beat, use either sixteenths or triplets, whichever fits the strikes better.
-    let pick = { v: Infinity, at: [] as number[], each: [] as number[] };
-    for (const grid of [[0, 3, 6, 9, 12], [0, 4, 8, 12]]) {
-      const at: number[] = [], each: number[] = [];
-      for (const k of mine) {
-        const x = ((s[k].time - beats[b]) / len) * TICKS;
-        let g = grid[0], v = Infinity;
-        for (const c of grid) { const e = ((x - c) / 1.3) ** 2 + (c % 12 === 0 ? 0 : c === 6 ? 0.4 : 1); if (e < v) { v = e; g = c; } }
-        at.push(g); each.push(v);
+  /** Places the strikes within each beat, on whichever of the grids fits that beat best. */
+  const fit = (grids: number[][], price: (c: number) => number): Placement & { total: number } => {
+    const ticks = new Array<number>(s.length), cost = new Array<number>(s.length).fill(0), period = new Array<number>(s.length);
+    let total = 0;
+    for (let b = 0, i = 0; b < beats.length; b++) {
+      const len = b + 1 < beats.length ? beats[b + 1] - beats[b] : tail, mine: number[] = [];
+      while (i < s.length && (b + 1 === beats.length || s[i].time < beats[b + 1] - 0.02)) mine.push(i++);
+      let pick = { v: Infinity, at: [] as number[], each: [] as number[] };
+      for (const grid of grids) {
+        const at: number[] = [], each: number[] = [];
+        for (const k of mine) {
+          const x = ((s[k].time - beats[b]) / len) * TICKS;
+          let g = grid[0], v = Infinity;
+          for (const c of grid) { const e = ((x - c) / 1.3) ** 2 + price(c); if (e < v) { v = e; g = c; } }
+          at.push(g); each.push(v);
+        }
+        const v = each.reduce((a, c) => a + c, 0);
+        if (v < pick.v) pick = { v, at, each };
       }
-      const v = each.reduce((a, c) => a + c, 0);
-      if (v < pick.v) pick = { v, at, each };
+      total += pick.v;
+      mine.forEach((k, j) => { ticks[k] = b * TICKS + pick.at[j]; cost[k] = pick.each[j]; period[k] = len; });
     }
-    mine.forEach((k, j) => { ticks[k] = b * TICKS + pick.at[j]; cost[k] = pick.each[j]; period[k] = len; });
+    return { ticks, period, cost, total };
+  };
+  // Sixteenths or triplets, whichever fits the beat.
+  const even = (c: number) => (c % 12 === 0 ? 0 : c === 6 ? 0.4 : 1), plain = fit([[0, 3, 6, 9, 12], [0, 4, 8, 12]], even);
+  if (meter?.compound && 60 / lead <= 130) {
+    // In 6/8 a tapped beat splits in three, and each of those in two. If the beats split in two instead, it is not 6/8.
+    const threes = fit([[0, 2, 4, 6, 8, 10, 12]], (c) => (c % 12 === 0 ? 0 : c % 4 ? 1 : 0.2));
+    // Dotted rhythms, with a note three quarters through the beat, are as common as anything in simple meters.
+    return threes.total <= fit([[0, 3, 6, 9, 12]], (c) => (c === 9 ? 0.5 : even(c))).total ? finish(s, threes, notes, beats, meter, true) : finish(s, plain, notes, beats, undefined, true);
   }
-  return finish(s, { ticks, period, cost }, notes, beats, beatsPerBar);
+  return finish(s, plain, notes, beats, meter, true);
 }
 
 /** Corrections a player can make with one tap when the beat was read wrongly. */
-export function retime(r: Rhythm, change: 'double' | 'halve' | 'shift' | { beatsPerBar: number }): Rhythm {
-  if (typeof change === 'object') return { ...r, beatsPerBar: change.beatsPerBar, firstDownbeat: r.firstDownbeat % change.beatsPerBar };
+export function retime(r: Rhythm, change: 'double' | 'halve' | 'shift'): Rhythm {
   if (change === 'shift') return { ...r, firstDownbeat: (r.firstDownbeat + 1) % r.beatsPerBar };
   if (change === 'double') {
     const beats: number[] = [], confidence: number[] = [];
@@ -242,4 +339,19 @@ export function retime(r: Rhythm, change: 'double' | 'halve' | 'shift' | { beats
   const o = r.firstDownbeat % 2, beats = r.beats.filter((_, i) => i % 2 === o), confidence = r.confidence.filter((_, i) => i % 2 === o);
   if (o) { beats.unshift(2 * r.beats[0] - (r.beats[1] ?? r.beats[0] + 0.5)); confidence.unshift(r.confidence[0]); }
   return { ...r, beats, confidence, position: r.position.map((p) => (p + (o ? TICKS : 0)) / 2), firstDownbeat: ((r.firstDownbeat + o) / 2) % r.beatsPerBar };
+}
+
+/** Counts the music in another meter. Going to or from 6/8 also changes which notes the beats fall on. */
+export function setMeter(r: Rhythm, notes: Note[], meter: Meter): Rhythm {
+  const { beatsPerBar } = meter, { compound, ...rest } = r, same = { beatsPerBar, firstDownbeat: r.firstDownbeat % beatsPerBar };
+  if (!compound === !meter.compound) return { ...r, ...same };
+  if (meter.compound) {
+    const s = strikes(notes), ticks = s.map((x) => r.position[x.notes[0]]);
+    return counted(r, notes, findCompound(countings(s, ticks, notes, r.beats), 0, beatsPerBar));
+  }
+  if (beatsPerBar !== 3 || r.beatsPerBar === 3) return { ...rest, ...same };
+  // 3/4 has the same eighths as 6/8. They become quarters if that is a likely speed, as in a waltz, and otherwise stay eighths.
+  const pace = ((r.beats.length - 1) * 60) / (r.beats[r.beats.length - 1] - r.beats[0]), size = pace * 3 <= 200 ? TICKS / 3 : (TICKS * 2) / 3;
+  const down = r.firstDownbeat * TICKS, first = Math.min(...r.position), from = down - Math.ceil((down - first) / size) * size, lead = Math.round((down - from) / size);
+  return regroup(rest, notes, size, from, { beatsPerBar: 3, firstDownbeat: ((lead % 3) + 3) % 3 });
 }

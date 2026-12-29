@@ -24,8 +24,9 @@ export function addNote(notes: Note[], rhythm: Rhythm, i: number): Edited {
   return { notes: insert(notes, { ...notes[i], pitch }), rhythm: { ...rhythm, position: insert(rhythm.position, rhythm.position[i]) }, picked: i + 1 };
 }
 const NAMES: Record<number, string> = { 3: '32nd', 4: '16th triplet', 6: '16th', 8: 'eighth triplet', 9: 'dotted 16th', 12: 'eighth', 16: 'quarter triplet', 18: 'dotted eighth', 24: 'quarter', 36: 'dotted quarter', 48: 'half', 72: 'dotted half', 96: 'whole' };
-export const lengthName = (ticks: number): string => NAMES[ticks] ?? `${Number((ticks / BEAT).toFixed(2))} beats`;
-const PLAIN = [6, 12, 18, 24, 36, 48, 72, 96], TRIPLET = [4, 8, 16, 24, 48, 72, 96];
+const NAMES_68: Record<number, string> = { 2: '32nd', 4: '16th', 6: 'dotted 16th', 8: 'eighth', 12: 'dotted eighth', 16: 'quarter', 24: 'dotted quarter', 32: 'half', 48: 'dotted half', 72: '9 eighths', 96: 'dotted whole' };
+export const lengthName = (ticks: number, compound = false): string => (compound ? NAMES_68[ticks] ?? `${Number((ticks / 8).toFixed(2))} eighths` : NAMES[ticks]) ?? `${Number((ticks / BEAT).toFixed(2))} beats`;
+const PLAIN = [6, 12, 18, 24, 36, 48, 72, 96], TRIPLET = [4, 8, 16, 24, 48, 72, 96], COMPOUND = [4, 8, 12, 16, 24, 32, 40, 48, 72, 96];
 
 /**
  * Makes a note one step longer or shorter. Notes on the same stem share a length, so they change
@@ -35,7 +36,7 @@ export function changeLength(notes: Note[], pedals: Pedal[], rhythm: Rhythm, sco
   const now = written(score, i);
   if (!now) return undefined;
   const beat = Math.floor(now.at / BEAT), triplet = now.at % 3 !== 0 || rhythm.position.some((p) => Math.floor((p * 2) / BEAT) === beat && (p * 2) % BEAT % 8 === 0 && (p * 2) % BEAT !== 0);
-  const steps = (triplet ? TRIPLET : PLAIN).filter((x) => (by > 0 ? x > now.length : x < now.length));
+  const steps = (rhythm.compound ? COMPOUND : triplet ? TRIPLET : PLAIN).filter((x) => (by > 0 ? x > now.length : x < now.length));
   for (const x of by > 0 ? steps : steps.reverse()) {
     const end = timeAt(rhythm, now.at + x), next = notes.map((n, k) => (now.together.includes(k) ? { ...n, end: Math.max(n.start + 0.05, end), fixedEnd: true as const } : n));
     const got = written(writeScore({ notes: next, pedals }, rhythm, score.key.fifths), i);
@@ -55,7 +56,7 @@ export function NoteTools({ notes, pedals, rhythm, score, picked, hand, name, on
   const longer = useMemo(() => (now ? changeLength(notes, pedals, rhythm, score, i, 1) : undefined), [notes, score, picked]), shorter = useMemo(() => (now ? changeLength(notes, pedals, rhythm, score, i, -1) : undefined), [notes, score, picked]);
   return (
     <>
-      <Step label={none ? 'Touch a note in the music' : `${name}, ${hand ? 'left' : 'right'}, ${now ? lengthName(now.length) : 'ornament'}`} less="Previous note" more="Next note" onLess={() => onPick(neighbour(notes, rhythm, picked, -1))} onMore={() => onPick(neighbour(notes, rhythm, picked, 1))} />
+      <Step label={none ? 'Touch a note in the music' : `${name}, ${hand ? 'left' : 'right'}, ${now ? lengthName(now.length, score.compound) : 'ornament'}`} less="Previous note" more="Next note" onLess={() => onPick(neighbour(notes, rhythm, picked, -1))} onMore={() => onPick(neighbour(notes, rhythm, picked, 1))} />
       <div class="row">
         <Step label="Pitch" signs={['−', '+']} less="Lower by a semitone" more="Higher by a semitone" disabled={none} onLess={() => onEdit(movePitch(notes, rhythm, i, -1))} onMore={() => onEdit(movePitch(notes, rhythm, i, 1))} />
         <Step label="Octave" signs={['−', '+']} less="Lower by an octave" more="Higher by an octave" disabled={none} onLess={() => onEdit(movePitch(notes, rhythm, i, -12))} onMore={() => onEdit(movePitch(notes, rhythm, i, 12))} />

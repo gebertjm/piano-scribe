@@ -33,7 +33,7 @@ function track(ev: { t: number; order: number; bytes: number[] }[], title: strin
  * at every beat so that playback still breathes the way it was played.
  */
 export function toBarMidi({ notes, pedals }: Transcription, r: Rhythm, title: string): Uint8Array {
-  const lead = (r.beatsPerBar - r.firstDownbeat) % r.beatsPerBar, unit = TICKS / GRID;
+  const lead = (r.beatsPerBar - r.firstDownbeat) % r.beatsPerBar, quarters = r.compound ? 1.5 : 1, unit = (TICKS * quarters) / GRID;
   const beatAt = (t: number) => {
     let i = 0;
     while (i < r.beats.length - 2 && r.beats[i + 1] <= t) i++;
@@ -42,15 +42,15 @@ export function toBarMidi({ notes, pedals }: Transcription, r: Rhythm, title: st
   const ev: { t: number; order: number; bytes: number[] }[] = [];
   const tick = (grid: number) => Math.round((grid + lead * GRID) * unit);
   notes.forEach((n, i) => {
-    const on = r.position[i], g = on % 1 ? 1.5 : on % 3 ? 4 : 3, end = Math.max(on + g, on + Math.round((beatAt(n.end) * GRID - on) / g) * g);
+    const on = r.position[i], g = r.compound ? 2 : on % 1 ? 1.5 : on % 3 ? 4 : 3, end = Math.max(on + g, on + Math.round((beatAt(n.end) * GRID - on) / g) * g);
     ev.push({ t: tick(on), order: 3, bytes: [0x90, n.pitch, Math.min(127, Math.max(1, n.velocity))] }, { t: tick(end) - 1, order: 1, bytes: [0x80, n.pitch, 0] });
   });
   for (const p of pedals) if (p.kind === 'sustain') ev.push({ t: tick(beatAt(p.start) * GRID), order: 2, bytes: [0xb0, 64, 127] }, { t: tick(beatAt(p.end) * GRID), order: 2, bytes: [0xb0, 64, 0] });
   for (let i = 0; i + 1 < r.beats.length; i++) {
-    const us = Math.min(0xffffff, Math.max(1, Math.round((r.beats[i + 1] - r.beats[i]) * 1e6)));
+    const us = Math.min(0xffffff, Math.max(1, Math.round(((r.beats[i + 1] - r.beats[i]) * 1e6) / quarters)));
     ev.push({ t: i ? tick(i * GRID) : 0, order: 0, bytes: [0xff, 0x51, 3, us >> 16, (us >> 8) & 255, us & 255] });
   }
-  return track(ev, title, [0, 0xff, 0x58, 4, r.beatsPerBar, 2, 24, 8]);
+  return track(ev, title, [0, 0xff, 0x58, 4, ...(r.compound ? [r.beatsPerBar * 3, 3, 36] : [r.beatsPerBar, 2, 24]), 8]);
 }
 
 const ascii = (s: string) => [...s].map((c) => c.charCodeAt(0));

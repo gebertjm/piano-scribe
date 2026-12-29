@@ -3,27 +3,29 @@ import { TICKS, type Rhythm } from '../timing/beats';
 import { splitHands } from './hands';
 import { findKey, spell, type Key, type Spelled } from './key';
 
-/** Lengths are counted in 24ths of a beat, which fits thirty-seconds and sextuplets. */
+/** Lengths are counted in 24ths of a beat, which fits thirty-seconds and sextuplets. In 6/8 the beat is a dotted quarter. */
 export const BEAT = 24;
+/** The same lengths in a quarter note. */
+export const quarterOf = (compound?: boolean): number => (compound ? 16 : BEAT);
 
 export interface Head extends Spelled { pitch: number; /** Which of the notes given this is. */ note: number; tieFrom: boolean; tieTo: boolean }
 /** One written symbol: a note, a chord, or a rest when it has no heads. */
 export interface Piece { at: number; length: number; heads: Head[]; graces: (Spelled & { pitch: number; note: number })[]; hidden: boolean }
 export interface Voice { staff: 0 | 1; voice: 0 | 1; pieces: Piece[] }
 export interface Bar { number: number; pickup: boolean; length: number; /** Beat of the rhythm it starts on. */ beat: number; voices: Voice[] }
-export interface Score { key: Key; beatsPerBar: number; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
+export interface Score { key: Key; beatsPerBar: number; compound: boolean; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
 
 interface Event { at: number; end: number; notes: number[]; graces: number[]; /** Exact end, when the player chose the length. */ fixed?: number }
 
-/** Puts every note on one grid per beat: sixteenths or triplets, or finer where the beat needs it. */
-function snap(position: number[]): number[] {
+/** Puts every note on one grid per beat: sixteenths or triplets, or finer where the beat needs it. In 6/8, eighths or two or four even notes. */
+function snap(position: number[], compound?: boolean): number[] {
   const raw = position.map((p) => (p * BEAT) / TICKS), beats = new Map<number, number[]>();
   raw.forEach((t, i) => { const b = Math.floor(t / BEAT); beats.set(b, [...(beats.get(b) ?? []), i]); });
   const out = raw.slice();
   for (const [b, mine] of beats) {
-    let best = Infinity, grid = 6;
+    let best = Infinity, grid = compound ? 4 : 6;
     const spots = [...new Set(mine.map((i) => raw[i] - b * BEAT))];
-    for (const [g, extra] of [[6, 0], [8, 0.2], [3, 1], [4, 1]]) {
+    for (const [g, extra] of compound ? [[4, 0], [6, 1.5], [2, 1]] : [[6, 0], [8, 0.2], [3, 1], [4, 1]]) {
       const at = spots.map((x) => Math.round(x / g) * g);
       const v = extra + spots.reduce((n, x, k) => n + (x - at[k]) ** 2, 0) + 5 * (spots.length - new Set(at).size);
       if (v < best) { best = v; grid = g; }
@@ -33,8 +35,21 @@ function snap(position: number[]): number[] {
   return out;
 }
 
+/** The same for 6/8, where a beat is a dotted quarter. */
+function compoundSymbols(at: number, length: number, rest: boolean): number[] {
+  const out: number[] = [];
+  while (length > 0) {
+    const o = at % BEAT, whole = Math.floor(length / BEAT), room = Math.min(length, BEAT - o);
+    const fits = (x: number) => x <= room && (rest ? (x === 16 ? o === 0 : x === 6 ? o % 12 === 6 : x !== 12 && o % x === 0) : x === 16 ? o % 8 === 0 : x === 12 ? o % 4 === 0 && (o !== 4 && o !== 8) : x === 6 ? o % 6 === 0 && (room - 6) % 4 !== 2 : true);
+    const d = o === 0 && whole ? (whole >= 4 && at % 96 === 0 ? 96 : whole >= 2 && !(rest && at % 48) ? 48 : 24) : [16, 12, 8, 6, 4].find(fits) ?? 2;
+    out.push(d); at += d; length -= d;
+  }
+  return out;
+}
+
 /** Splits a length into symbols that exist and that keep the beats visible. */
-export function symbols(at: number, length: number, rest = false): number[] {
+export function symbols(at: number, length: number, rest = false, compound = false): number[] {
+  if (compound) return compoundSymbols(at, length, rest);
   const out: number[] = [];
   while (length > 0) {
     const o = at % BEAT, whole = Math.floor(length / BEAT);
@@ -83,15 +98,17 @@ function makeRoom(voices: Event[][], pitch: (k: number) => number): void {
 /** Turns played notes and their rhythm into a piano score on two staves. */
 export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?: number): Score {
   const found = findKey(notes), key: Key = fifths === undefined || fifths === found.fifths ? found : { fifths, minor: false };
-  const per = r.beatsPerBar * BEAT, lead = r.firstDownbeat * BEAT, tick = snap(r.position);
+  const per = r.beatsPerBar * BEAT, lead = r.firstDownbeat * BEAT, tick = snap(r.position, r.compound), compound = !!r.compound;
+  // What counts as a gap between notes is judged in quarters, and lengths are rounded to those or, in 6/8, to eighths.
+  const quarter = quarterOf(compound), even = compound ? 8 : BEAT;
   const gaps = r.beats.slice(1).map((t, i) => t - r.beats[i]).sort((a, b) => a - b), bpm = Math.round(60 / (gaps[gaps.length >> 1] || 0.6));
   // Bars run from a pickup, if there is one, to the last note struck.
   const triplets = new Set(tick.filter((t) => t % 3).map((t) => Math.floor(t / BEAT)));
   const fixed = notes.map((n, i) => {
     if (!n.fixedEnd) return undefined;
     // Exact unless the beat has been changed since, and then the nearest place that can be written.
-    const t = tickAt(r, n.end), near = Math.round(t), grid = triplets.has(Math.floor(t / BEAT)) ? 8 : 6;
-    return Math.max(tick[i] + (tick[i] % 3 ? 4 : 3), Math.abs(t - near) < 0.05 && (near % 3 === 0 || near % 4 === 0) ? near : Math.round(t / grid) * grid);
+    const t = tickAt(r, n.end), near = Math.round(t), grid = compound ? 4 : triplets.has(Math.floor(t / BEAT)) ? 8 : 6, exact = compound ? near % 2 === 0 : near % 3 === 0 || near % 4 === 0;
+    return Math.max(tick[i] + (compound ? 2 : tick[i] % 3 ? 4 : 3), Math.abs(t - near) < 0.05 && exact ? near : Math.round(t / grid) * grid);
   });
   const first = Math.min(...tick), final = Math.max(...tick, ...fixed.map((t) => (t ?? 0) - 1)), barOf = (t: number) => Math.floor((t - lead) / per), from = barOf(first), to = barOf(final), limit = lead + (to + 1) * per;
   const startOf = (b: number) => Math.max(0, lead + b * per);
@@ -118,7 +135,7 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
       const mine = all.filter((e) => barOf(e.at) === bar), held = new Set<number>();
       mine.forEach((e) => {
         const next = all[all.indexOf(e) + 1];
-        if (next) for (const k of e.notes) if (release[k] < Infinity && release[k] - next.at >= 0.8 * BEAT && next.at < startOf(bar) + per) held.add(k);
+        if (next) for (const k of e.notes) if (release[k] < Infinity && release[k] - next.at >= 0.8 * quarter && next.at < startOf(bar) + per) held.add(k);
       });
       const others = mine.flatMap((e) => e.notes).filter((k) => !held.has(k)), spots = (a: number[]) => new Set(a.map((k) => tick[k])).size, mid = (a: number[]) => a.reduce((n, k) => n + notes[k].pitch, 0) / a.length;
       // Notes held under or over moving ones get their own voice. If nearly everything is held, it is one line played smoothly.
@@ -136,12 +153,12 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
     for (const line of voices[staff]) line.forEach((e, i) => {
       const next = line[i + 1]?.at ?? limit, barEnd = lead + (barOf(e.at) + 1) * per, up = Math.max(...e.notes.map((k) => release[k]));
       // When the hand strikes again on the next bar line, a note is not meant to be held far beyond it.
-      const slack = (struck.has(barEnd) ? 1.6 : 0.75) * BEAT, long = up - e.at >= per / 2 && barEnd - up < 1.3 * BEAT && next >= barEnd;
+      const slack = (struck.has(barEnd) ? 1.6 : 0.75) * quarter, long = up - e.at >= per / 2 && barEnd - up < 1.3 * quarter && next >= barEnd;
       if (e.fixed !== undefined) e.end = Math.min(next, e.fixed);
       else if (up === Infinity || (long && up < barEnd + slack)) e.end = Math.min(next, barEnd);
       // Small gaps are touch, not silence. A short overhang past the bar line is touch too.
-      else if (up > next - BEAT) e.end = next > barEnd && up < barEnd + slack ? barEnd : next;
-      else { e.end = Math.min(next, Math.max(Math.round(up / BEAT), Math.floor(e.at / BEAT) + 1) * BEAT); if (e.end > barEnd && up < barEnd + slack) e.end = barEnd; }
+      else if (up > next - quarter) e.end = next > barEnd && up < barEnd + slack ? barEnd : next;
+      else { e.end = Math.min(next, Math.max(Math.round(up / even), Math.floor(e.at / even) + 1) * even); if (e.end > barEnd && up < barEnd + slack) e.end = barEnd; }
     });
   }
 
@@ -152,12 +169,12 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
       const within = (e: Event) => e.at < end && e.end > start, mine = voices[staff][voice].filter(within), other = voices[staff][1 - voice].filter(within).length;
       if (voice && !mine.length) continue;
       const pieces: Piece[] = [], hidden = other > mine.length || (voice === 1 && other === mine.length);
-      const rest = (x: number, y: number) => { let t = x; for (const d of symbols(x - start, y - x, true)) { pieces.push({ at: t - start, length: d, heads: [], graces: [], hidden }); t += d; } };
+      const rest = (x: number, y: number) => { let t = x; for (const d of symbols(x - start, y - x, true, compound)) { pieces.push({ at: t - start, length: d, heads: [], graces: [], hidden }); t += d; } };
       let at = start;
       if (!mine.length) pieces.push({ at: 0, length: end - start, heads: [], graces: [], hidden });
       else {
         for (const e of mine) {
-          const x = Math.max(e.at, start), y = Math.min(e.end, end), sizes = symbols(x - start, y - x);
+          const x = Math.max(e.at, start), y = Math.min(e.end, end), sizes = symbols(x - start, y - x, false, compound);
           if (x > at) rest(at, x);
           let t = x;
           sizes.forEach((d, i) => {
@@ -173,7 +190,7 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
     }
     bars.push({ number: bar + 1, pickup: bar < 0, length: end - start, beat: start / BEAT, voices: out });
   }
-  return { key, beatsPerBar: r.beatsPerBar, bpm, bars, hands };
+  return { key, beatsPerBar: r.beatsPerBar, compound, bpm, bars, hands };
 }
 
 /** How a note was written: where it starts, how long it is with its ties, and what it shares a stem with. Ornaments have no length. */

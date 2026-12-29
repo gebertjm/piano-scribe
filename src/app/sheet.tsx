@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import type { OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
-import { BEAT, type Score } from '../notation/score';
+import { quarterOf, type Score } from '../notation/score';
 import type { Rhythm } from '../timing/beats';
 
 interface Box { x: number; y: number; w: number; h: number; /** When the bar starts. */ t: number }
@@ -25,7 +25,7 @@ function spots(d: OpenSheetMusicDisplay, score: Score): Spot[] {
   const names = new Map<string, number>(), out: Spot[] = [];
   score.bars.forEach((b, i) => b.voices.forEach((v) => v.pieces.forEach((p) => { for (const h of [...p.graces, ...p.heads]) names.set(`${i}|${v.staff}|${p.at}|${h.pitch}`, h.note); })));
   d.GraphicSheet.MeasureList.forEach((staves, bar) => staves.forEach((m, staff) => m.staffEntries.forEach((e) => e.graphicalVoiceEntries.forEach((v) => {
-    const at = Math.round(v.parentVoiceEntry.Timestamp.RealValue * 4 * BEAT);
+    const at = Math.round(v.parentVoiceEntry.Timestamp.RealValue * 4 * quarterOf(score.compound));
     for (const n of v.notes) {
       const note = n.sourceNote.isRest() ? undefined : names.get(`${bar}|${staff}|${at}|${n.sourceNote.halfTone + 12}`);
       const [stave, k] = (n as unknown as { vfnote: [{ note_heads?: { getAbsoluteX(): number; y: number; getWidth(): number }[] }, number] }).vfnote ?? [], head = stave?.note_heads?.[k];
