@@ -3,7 +3,7 @@ import type { Transcription } from '../engine/types';
 
 export type ToEngine =
   | { type: 'load'; gpu: boolean; threads: number }
-  | { type: 'begin'; id: string; tuning?: number }
+  | { type: 'begin'; id: string; tuning?: number; closely?: boolean }
   | { type: 'audio'; id: string; pcm: Int16Array }
   | { type: 'end'; id: string }
   | { type: 'cancel'; id: string };

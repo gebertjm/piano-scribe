@@ -11,15 +11,22 @@ function match(have: number[], want: number[], tonic: number): number {
   return aa ? ab / Math.sqrt(aa * bb) : 0;
 }
 
-/** Judges the key from how long each note sounds in total, and which bass note the music ends on. */
+const SCALE = [0, 2, 4, 5, 7, 9, 11], NATURAL_MINOR = [0, 2, 3, 5, 7, 8, 10];
+/** What notes outside the key signature count against it. Raised sixths and sevenths are at home in a minor key. */
+const OUTSIDE = 6, RAISED = 0.3;
+
+/** Judges the key from how long each note sounds, which notes the signature would not fit, and the bass note the music ends on. */
 export function findKey(notes: { pitch: number; start: number; end: number }[]): Key {
   const have = new Array<number>(12).fill(0);
+  const struck = new Array<number>(12).fill(0);
   let last = 0;
-  for (const n of notes) { have[n.pitch % 12] += Math.min(1.5, Math.max(0.1, n.end - n.start)); last = Math.max(last, n.start); }
+  for (const n of notes) { have[n.pitch % 12] += Math.min(1.5, Math.max(0.1, n.end - n.start)); struck[n.pitch % 12]++; last = Math.max(last, n.start); }
   const close = notes.filter((n) => n.start > last - 0.15).map((n) => n.pitch), home = close.length ? Math.min(...close) % 12 : -1;
   let best = { v: -Infinity, fifths: 0, minor: false };
   for (let t = 0; t < 12; t++) for (const minor of [false, true]) {
-    const v = match(have, minor ? MINOR : MAJOR, t) + (t === home ? 0.08 : 0);
+    let outside = 0;
+    for (let i = 0; i < 12; i++) if (!(minor ? NATURAL_MINOR : SCALE).includes(i)) outside += struck[(t + i) % 12] * (minor && (i === 9 || i === 11) ? RAISED : 1);
+    const v = match(have, minor ? MINOR : MAJOR, t) + (t === home ? 0.08 : 0) - (OUTSIDE * outside) / Math.max(1, notes.length);
     if (v > best.v) best = { v, minor, fifths: wrap(t * 7 - (minor ? 3 : 0)) };
   }
   return { fifths: best.fifths, minor: best.minor };

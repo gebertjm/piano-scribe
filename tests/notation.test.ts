@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { spell } from '../src/notation/key';
+import { findKey, spell } from '../src/notation/key';
 import { toMusicXml } from '../src/notation/musicxml';
 import { BEAT, symbols, writeScore } from '../src/notation/score';
 import { LOOSE, performWithBeats } from '../src/sim/piece';
@@ -60,4 +60,13 @@ test('notes held by the pedal are not written as held', () => {
   const r: Rhythm = { beats: Array.from({ length: 10 }, (_, i) => 0.5 + i * 0.6), beatsPerBar: 4, firstDownbeat: 0, position: notes.map((_, i) => i * 6), confidence: [] };
   const s = writeScore({ notes, pedals: [0, 1].map((k) => ({ start: 0.55 + k * 2.4, end: 2.9 + k * 2.4, kind: 'sustain' as const })) }, r);
   expect(s.bars.every((b) => b.voices.every((v) => v.voice === 0))).toBe(true);
+});
+
+test('a song on four plain chords gets the signature its notes fit', () => {
+  // F, G, A minor, G with full low chords, under a melody that dwells on E and B. It has no F sharp, so it is not in E minor.
+  const chords = [[29, 33, 36, 41], [31, 35, 38, 43], [33, 40, 45, 48], [31, 35, 38, 43]];
+  for (let up = 0; up < 12; up++) {
+    const notes = Array.from({ length: 25 }, (_, b) => [...chords[Math.floor(b / 3) % 4], 52, 64, 59].map((p, k) => ({ start: b * 0.6, end: b * 0.6 + (k > 3 ? 0.6 : 0.3), pitch: p + up, velocity: 70 }))).flat();
+    expect((((findKey(notes).fifths - up * 7) % 12) + 12) % 12).toBe(0);
+  }
 });

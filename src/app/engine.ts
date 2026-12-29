@@ -33,9 +33,9 @@ export class Engine {
       this.send({ type: 'load', gpu, threads: Math.min(4, navigator.hardwareConcurrency || 1) });
     });
   }
-  begin(id: string, tuning: number | undefined, progress: (p: Progress) => void, fail: (message: string) => void = () => {}): void {
+  begin(id: string, tuning: number | undefined, progress: (p: Progress) => void, fail: (message: string) => void = () => {}, closely = false): void {
     this.listeners.set(id, { progress, fail });
-    this.send({ type: 'begin', id, tuning });
+    this.send({ type: 'begin', id, tuning, closely });
   }
   audio(id: string, pcm: Int16Array): void { this.send({ type: 'audio', id, pcm }); }
   end(id: string): void { this.send({ type: 'end', id }); }

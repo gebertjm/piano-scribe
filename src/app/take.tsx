@@ -29,6 +29,15 @@ export function TakeScreen({ id }: { id: string }) {
 
   useEffect(() => { void getTake(id).then((t) => setTake(t ?? null)); }, [id, finished.value]);
   useEffect(() => () => player.current?.close(), []);
+  // Listening closely takes minutes, and a phone that falls asleep would stop it.
+  const closely = !!take?.closely && take.status !== 'done';
+  useEffect(() => {
+    if (!closely) return;
+    let lock: WakeLockSentinel | undefined, over = false;
+    const hold = async () => { try { if (document.visibilityState !== 'visible') return; const l = await navigator.wakeLock?.request('screen'); if (over) void l?.release(); else lock = l; } catch { /* the screen may time out */ } };
+    void hold(); document.addEventListener('visibilitychange', hold);
+    return () => { over = true; document.removeEventListener('visibilitychange', hold); void lock?.release(); };
+  }, [closely]);
   useEffect(() => {
     if (!take || take.status === 'done' || (job.value?.takeId === id && !job.value.error)) return;
     void (async () => {
@@ -69,10 +78,10 @@ export function TakeScreen({ id }: { id: string }) {
   };
   endTaps.current = tapping ? () => stopTapping(true) : undefined;
   const write = async (t: Take) => resume(t, t.pianoId ? (await listPianos()).find((p) => p.id === t.pianoId)?.offset : undefined);
-  /** Starts over from the audio, for a recording written down by an older version. */
-  const again = () => {
-    if (!confirm('Write this recording down again from its audio? Your corrections to it will be replaced.')) return;
-    const { result: _, rhythm: __, fifths: ___, tuning: ____, ...rest } = take!, t: Take = { ...rest, status: 'recorded' };
+  /** Starts over from the audio, either once or listening closely. */
+  const again = (closely: boolean) => {
+    if (!confirm(`${closely ? 'Listen to this recording four times, for fewer mistakes? It takes about four times as long. Keep the app open.' : 'Write this recording down again from its audio?'} Your corrections to it will be replaced.`)) return;
+    const { result: _, rhythm: __, fifths: ___, tuning: ____, ...rest } = take!, t: Take = { ...rest, closely, status: 'recorded' };
     menu.current?.close(); pause(); setNotesMode(false); setFixing(false); setPicked(undefined); setUndo([]); setProblem(undefined);
     void saveTake(t).then(() => setTake(t));
   };
@@ -133,7 +142,7 @@ export function TakeScreen({ id }: { id: string }) {
   const cents = Math.round((take.tuning ?? running?.tuning)?.cents ?? 0), source = (take.tuning ?? running?.tuning)?.source;
   const status = problem ? <p style="color:var(--bad)" role="alert">{problem}</p>
     : running?.error ? <div class="stack"><p style="color:var(--bad)" role="alert">Writing down stopped: {running.error} Your recording is safe.</p><button class="btn" onClick={() => void write(take)}>Try again</button></div>
-    : take.status !== 'done' ? <><p style="margin-bottom:8px">{running?.processed ? `Writing down: ${clock(running.processed)} of ${clock(seconds)}` : 'Getting ready to write this down…'}</p><div class="meter"><i style={{ transform: `scaleX(${seconds ? Math.min(1, (running?.processed ?? 0) / seconds) : 0})` }} /></div></>
+    : take.status !== 'done' ? <><p style="margin-bottom:8px">{running?.processed ? take.closely ? `Listening closely: ${Math.min(99, Math.round((100 * running.processed) / Math.max(1, seconds)))}%` : `Writing down: ${clock(running.processed)} of ${clock(seconds)}` : 'Getting ready to write this down…'}</p><div class="meter"><i style={{ transform: `scaleX(${seconds ? Math.min(1, (running?.processed ?? 0) / seconds) : 0})` }} /></div></>
     : undefined;
   const jump = (t: number) => { const was = playing; if (was) pause(); seek(t); if (was) void play(); };
   const hear = (pitch: number) => { player.current ??= new Player(); void player.current.strike(pitch).catch(() => {}); };
@@ -185,15 +194,16 @@ export function TakeScreen({ id }: { id: string }) {
       </div>}
       <dialog class="menu" ref={menu} aria-label="Save and more" onClick={(e) => { if (e.target === e.currentTarget) menu.current?.close(); }}>
         <div class="stack">
-          {result && <p class="small soft num">{result.notes.length} notes{Math.abs(cents) >= 3 ? `, corrected for ${Math.abs(cents)} cents ${cents < 0 ? 'flat' : 'sharp'}${source === 'estimated' ? ' (judged from the music)' : ''}` : ''}</p>}
+          {result && <p class="small soft num">{result.notes.length} notes{take.closely && take.status === 'done' ? ', heard four times' : ''}{Math.abs(cents) >= 3 ? `, corrected for ${Math.abs(cents)} cents ${cents < 0 ? 'flat' : 'sharp'}${source === 'estimated' ? ' (judged from the music)' : ''}` : ''}</p>}
           {score && <p class="small warn">Simulated take: accuracy {f1(score).toFixed(0)}. Missed {score.played - score.correct} of {score.played} notes, added {score.written - score.correct}.</p>}
           {showSheet && <div class="row"><button class="btn" disabled={zoom <= SMALL} onClick={() => resize(zoom / 1.2)}>Smaller music</button><button class="btn" disabled={zoom >= LARGE} onClick={() => resize(zoom * 1.2)}>Larger music</button></div>}
           <button class="btn main" disabled={!sheet || making} onClick={() => void savePdf()}>{making ? 'Making the PDF…' : 'Save sheet music as PDF'}</button>
           <button class="btn" disabled={!sheet} onClick={() => keep(new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`)}>MusicXML, for notation apps</button>
           <div class="row"><button class="btn" disabled={!take.rhythm} onClick={() => keep(new Blob([toBarMidi(result!, take.rhythm!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name} with bars.mid`)}>MIDI with bars</button>
             <button class="btn" disabled={take.status !== 'done'} onClick={() => keep(new Blob([toMidi(result!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name}.mid`)}>MIDI as played</button></div>
+          <button class="btn" disabled={take.status !== 'done' || beatBusy || making} onClick={() => again(true)}>Listen more closely</button>
           <div class="row"><button class="btn" onClick={() => void loadAudio(id).then((a) => keep(toWav(a, RATE), `${name}.wav`))}>Save audio</button>
-            <button class="btn" disabled={take.status !== 'done' || beatBusy || making} onClick={again}>Write it again</button></div>
+            <button class="btn" disabled={take.status !== 'done' || beatBusy || making} onClick={() => again(false)}>Write it again</button></div>
           <div class="row"><button class="btn quiet" style="color:var(--bad)" onClick={() => { if (confirm(`Delete “${take.title}” and its audio?`)) void deleteTake(id).then(() => go('/', true)); }}>Delete recording</button><button class="btn quiet" onClick={() => menu.current?.close()}>Close</button></div>
         </div>
       </dialog>

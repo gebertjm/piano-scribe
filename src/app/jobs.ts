@@ -13,7 +13,7 @@ export const finished = signal(0);
 export interface Feed { push(pcm: Int16Array): void; end(): void }
 
 /** Starts writing down a take. Audio may keep arriving, and may arrive before the transcriber has loaded. */
-export function startJob(takeId: string, tuning: number | undefined): Feed {
+export function startJob(takeId: string, tuning: number | undefined, closely = false): Feed {
   const old = job.value;
   if (old) engine.cancel(old.takeId);
   job.value = { takeId, processed: 0, segments: [] };
@@ -23,7 +23,7 @@ export function startJob(takeId: string, tuning: number | undefined): Feed {
   const fail = (message: string) => { if (mine()) job.value = { ...job.value!, error: message }; };
   ensureEngine().then(() => {
     if (!mine()) return;
-    engine.begin(takeId, tuning, (p) => void update(p, tuning !== undefined), fail);
+    engine.begin(takeId, tuning, (p) => void update(p, tuning !== undefined), fail, closely);
     live = true;
     for (const b of waiting) engine.audio(takeId, b);
     if (ended) engine.end(takeId);
@@ -50,7 +50,7 @@ async function update(p: Progress, calibrated: boolean): Promise<void> {
 }
 
 export async function resume(take: Take, tuning: number | undefined): Promise<void> {
-  const feed = startJob(take.id, tuning);
+  const feed = startJob(take.id, tuning, take.closely);
   feed.push(await loadAudio(take.id));
   feed.end();
 }

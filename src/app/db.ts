@@ -11,6 +11,8 @@ export interface Take {
   /** `recording` survives a crash or closed tab: the audio is saved as it arrives. */
   status: 'recording' | 'recorded' | 'done';
   pianoId?: string;
+  /** Listened to several times, for fewer mistakes. */
+  closely?: boolean;
   /** Tuning that was corrected for, and where the figure came from. */
   tuning?: { cents: number; source: 'piano' | 'estimated' };
   result?: Transcription;

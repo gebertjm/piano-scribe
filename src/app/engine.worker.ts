@@ -2,8 +2,9 @@
 import { estimateTuning } from '../calibration/pitch';
 import { Frontend } from '../engine/frontend';
 import { wrapSessions } from '../engine/networks';
+import { agree, LISTENS, restore } from '../engine/listens';
 import { Transcriber } from '../engine/transcriber';
-import { RATE, type AudioSource, type Networks } from '../engine/types';
+import { RATE, type AudioSource, type Networks, type Transcription } from '../engine/types';
 import type { FromEngine, ToEngine } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -24,7 +25,7 @@ class LiveAudio implements AudioSource {
   }
 }
 
-interface Job { id: string; audio: LiveAudio; ended: boolean; tuning?: number; estimated: boolean; transcriber?: Transcriber }
+interface Job { id: string; audio: LiveAudio; ended: boolean; tuning?: number; estimated: boolean; transcriber?: Transcriber; /** How often to listen, and what was heard so far. */ times: number; heard: Transcription[] }
 let engine: { frontend: Frontend; nets: Networks } | undefined;
 let job: Job | undefined, running = false;
 
@@ -88,20 +89,23 @@ async function pump(): Promise<void> {
           j.tuning = e.confidence > 0.25 ? e.cents : 0;
           j.estimated = true;
         }
-        j.transcriber = new Transcriber(engine.frontend, engine.nets, { tuningCents: j.tuning });
+        j.transcriber = new Transcriber(engine.frontend, engine.nets, { tuningCents: j.tuning + LISTENS[j.heard.length] });
       }
-      const t = j.transcriber, finished = j.ended && t.done(j.audio.length);
+      const t = j.transcriber, finished = j.ended && t.done(j.audio.length), secs = j.audio.length / RATE;
+      const report = (segmentMs: number) => {
+        const last = j.ended && t.done(j.audio.length), now = restore(t.result(), LISTENS[j.heard.length]), before = j.heard.length;
+        if (last) j.heard.push(now);
+        const final = last && j.heard.length === j.times;
+        send({ type: 'progress', id: j.id, processed: final ? secs : (before * secs + Math.min(last ? secs : t.processedSeconds, secs)) / j.times, result: final && j.times > 1 ? agree(j.heard) : j.heard[0] ?? now, tuning: j.tuning!, estimated: j.estimated, segmentMs, stepSeconds: t.options.stepSeconds, timings: { ...t.timings }, final });
+        if (final) job = undefined; else if (last) j.transcriber = undefined;
+      };
       if (!finished) {
         if (!j.ended && !t.ready(j.audio.length)) break;
         const began = performance.now();
         await t.processNext(j.audio);
         if (job !== j) continue;
-        send({ type: 'progress', id: j.id, processed: Math.min(t.processedSeconds, j.audio.length / RATE), result: t.result(), tuning: j.tuning!, estimated: j.estimated, segmentMs: performance.now() - began, stepSeconds: t.options.stepSeconds, timings: { ...t.timings }, final: j.ended && t.done(j.audio.length) });
-      }
-      if (j.ended && t.done(j.audio.length)) {
-        if (finished) send({ type: 'progress', id: j.id, processed: j.audio.length / RATE, result: t.result(), tuning: j.tuning!, estimated: j.estimated, segmentMs: 0, stepSeconds: t.options.stepSeconds, timings: { ...t.timings }, final: true });
-        job = undefined;
-      }
+        report(performance.now() - began);
+      } else report(0);
     }
   } finally { running = false; }
 }
@@ -109,7 +113,7 @@ async function pump(): Promise<void> {
 self.onmessage = async ({ data: m }: MessageEvent<ToEngine>) => {
   try {
     if (m.type === 'load') await load(m.gpu, m.threads);
-    else if (m.type === 'begin') job = { id: m.id, audio: new LiveAudio(), ended: false, tuning: m.tuning, estimated: false };
+    else if (m.type === 'begin') job = { id: m.id, audio: new LiveAudio(), ended: false, tuning: m.tuning, estimated: false, times: m.closely ? LISTENS.length : 1, heard: [] };
     else if (m.type === 'audio') { if (job?.id === m.id) job.audio.push(m.pcm); }
     else if (m.type === 'end') { if (job?.id === m.id) job.ended = true; }
     else if (m.type === 'cancel') { if (job?.id === m.id) job = undefined; }
