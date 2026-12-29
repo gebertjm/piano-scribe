@@ -4,28 +4,53 @@ import type { OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 import type { Score } from '../notation/score';
 import type { Rhythm } from '../timing/beats';
 
-interface Box { x: number; y: number; w: number; h: number }
+interface Box { x: number; y: number; w: number; h: number; /** When the bar starts. */ t: number }
+/** Limits on the size of the music. */
+export const SMALL = 0.4, LARGE = 1.3;
 type Engraver = typeof import('opensheetmusicdisplay');
 
 /** Where each bar was drawn, in pixels. */
-function boxes(d: OpenSheetMusicDisplay): Box[] {
+function boxes(d: OpenSheetMusicDisplay, starts: number[]): Box[] {
   const unit = 10 * d.zoom;
-  return d.GraphicSheet.MeasureList.map((staves) => {
+  return d.GraphicSheet.MeasureList.map((staves, i) => {
     const a = staves[0].PositionAndShape, z = staves[staves.length - 1].PositionAndShape;
-    return { x: a.AbsolutePosition.x * unit, y: (a.AbsolutePosition.y - 3) * unit, w: a.Size.width * unit, h: (z.AbsolutePosition.y - a.AbsolutePosition.y + 10) * unit };
+    return { x: a.AbsolutePosition.x * unit, y: (a.AbsolutePosition.y - 3) * unit, w: a.Size.width * unit, h: (z.AbsolutePosition.y - a.AbsolutePosition.y + 10) * unit, t: starts[i] };
   });
 }
 
+const place = (m: HTMLElement) => new DOMMatrix(getComputedStyle(m).transform).m42;
+
 /** Sheet music that follows playback. Touching a bar moves playback there. */
-export function Sheet({ xml, score, rhythm, zoom, pos, playing, onSeek }: { xml: string; score: Score; rhythm: Rhythm; zoom: number; pos: RefObject<number>; playing: boolean; onSeek(t: number): void }) {
+export function Sheet({ xml, score, rhythm, zoom, onZoom, pos, playing, onSeek }: { xml: string; score: Score; rhythm: Rhythm; zoom: number; onZoom(z: number): void; pos: RefObject<number>; playing: boolean; onSeek(t: number): void }) {
   const page = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), mark = useRef<HTMLDivElement>(null), bars = useRef<Box[]>([]), lib = useRef<Engraver | undefined>(undefined);
+  const pinch = useRef<{ from: number; scale: number } | undefined>(undefined);
   const [state, setState] = useState<'busy' | 'ready' | 'failed'>('busy'), [width, setWidth] = useState(0);
 
   useEffect(() => {
-    const o = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
+    const o = new ResizeObserver(([e]) => {
+      setWidth(Math.round(e.contentRect.width));
+      // Opening the beat panel makes this shorter: keep the current bar in sight.
+      const s = scroll.current, m = mark.current;
+      if (s && m && (m.offsetHeight ? place(m) + m.offsetHeight > s.scrollTop + s.clientHeight || place(m) < s.scrollTop : false)) s.scrollTop = Math.max(0, place(m) - 12);
+    });
     o.observe(scroll.current!);
     return () => o.disconnect();
   }, []);
+  // Two fingers change the size. The page is stretched while they move and engraved again when they lift.
+  useEffect(() => {
+    const s = scroll.current!, apart = (e: TouchEvent) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    const start = (e: TouchEvent) => { if (e.touches.length === 2) pinch.current = { from: apart(e), scale: 1 }; };
+    const move = (e: TouchEvent) => {
+      const p = pinch.current;
+      if (!p || e.touches.length !== 2) return;
+      e.preventDefault();
+      p.scale = Math.min(LARGE / zoom, Math.max(SMALL / zoom, apart(e) / p.from));
+      page.current!.style.cssText = `transform-origin:0 ${s.scrollTop}px;transform:scale(${p.scale})`;
+    };
+    const end = () => { const p = pinch.current; pinch.current = undefined; if (!p) return; if (Math.abs(p.scale - 1) > 0.04) onZoom(zoom * p.scale); else page.current!.style.cssText = ''; };
+    s.addEventListener('touchstart', start, { passive: true }); s.addEventListener('touchmove', move, { passive: false }); s.addEventListener('touchend', end); s.addEventListener('touchcancel', end);
+    return () => { s.removeEventListener('touchstart', start); s.removeEventListener('touchmove', move); s.removeEventListener('touchend', end); s.removeEventListener('touchcancel', end); };
+  }, [zoom, onZoom]);
   useEffect(() => {
     if (!width) return;
     let live = true;
@@ -43,8 +68,13 @@ export function Sheet({ xml, score, rhythm, zoom, pos, playing, onSeek }: { xml:
           await d.load(xml);
           d.zoom = zoom; d.render();
           if (!live) return;
-          bars.current = boxes(d); el.style.cssText = '';
-          page.current!.replaceChildren(el);
+          // Stay at the same moment in the music, wherever it is now drawn: the current bar if it was in view, else the top line.
+          const s = scroll.current!, old = bars.current, seen = old.filter((b) => b.y + b.h / 2 > s.scrollTop && b.y + b.h / 2 < s.scrollTop + s.clientHeight);
+          const now = pos.current ?? 0, playingBar = [...seen].reverse().find((b) => b.t <= now + 0.03), keep = playingBar && playingBar === [...old].reverse().find((b) => b.t <= now + 0.03) ? playingBar : seen[0];
+          bars.current = boxes(d, score.bars.map((b) => rhythm.beats[b.beat] ?? 0)); el.style.cssText = '';
+          page.current!.style.cssText = ''; page.current!.replaceChildren(el);
+          const again = keep && [...bars.current].reverse().find((b) => b.t <= keep.t + 0.03);
+          if (again) s.scrollTop = Math.max(0, again.y - Math.max(12, Math.min(keep.y - s.scrollTop, s.clientHeight - again.h - 12)));
         } finally { if (el.parentElement === document.body) el.remove(); }
         setState('ready');
       } catch (e) { console.error(e); if (live) setState('failed'); }

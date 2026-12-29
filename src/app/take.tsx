@@ -5,22 +5,24 @@ import type { Rhythm } from '../timing/beats';
 import { compare, f1 } from '../sim/score';
 import { Player } from './audio';
 import { BeatPanel, readRhythm } from './beat';
-import { deleteTake, getTake, listPianos, loadAudio, saveTake, type Take } from './db';
+import { deleteTake, getSetting, getTake, listPianos, loadAudio, saveTake, setSetting, type Take } from './db';
 import { finished, job, resume } from './jobs';
 import { findKey } from '../notation/key';
 import { toMusicXml } from '../notation/musicxml';
 import { writeScore } from '../notation/score';
-import { Sheet } from './sheet';
+import { LARGE, Sheet, SMALL } from './sheet';
 import { drawBars, drawKeyboard, drawNotes, INK, layout, prepare, rangeOf } from './roll';
 import { clock, go, Icon, save } from './ui';
 
 const AHEAD = 6;
 
 export function TakeScreen({ id }: { id: string }) {
-  const [take, setTake] = useState<Take | null>(), [notesMode, setNotesMode] = useState(false), [playing, setPlaying] = useState(false), [menu, setMenu] = useState(false), [shown, setShown] = useState(0), [problem, setProblem] = useState<string>();
+  const [take, setTake] = useState<Take | null>(), [notesMode, setNotesMode] = useState(false), [playing, setPlaying] = useState(false), [shown, setShown] = useState(0), [problem, setProblem] = useState<string>();
   const [beatOpen, setBeatOpen] = useState(false), [beatBusy, setBeatBusy] = useState(false), [tapping, setTapping] = useState(false), [tapCount, setTapCount] = useState(0);
   const taps = useRef<number[]>([]), endTaps = useRef<(() => void) | undefined>(undefined);
-  const [view, setView] = useState<'sheet' | 'roll'>('sheet'), [zoom, setZoom] = useState(0.62), [making, setMaking] = useState(false);
+  const [view, setView] = useState<'sheet' | 'roll'>('sheet'), [zoom, setZoom] = useState(0.62), [making, setMaking] = useState(false), [undo, setUndo] = useState<Pick<Take, 'rhythm' | 'fifths'>[]>([]);
+  const menu = useRef<HTMLDialogElement>(null), latest = useRef(take);
+  latest.current = take;
   const canvas = useRef<HTMLCanvasElement>(null), player = useRef<Player | undefined>(undefined), pcm = useRef<Int16Array | undefined>(undefined), pos = useRef(0);
   const running = job.value?.takeId === id ? job.value : undefined;
 
@@ -35,12 +37,20 @@ export function TakeScreen({ id }: { id: string }) {
     })();
   }, [take?.id, take?.status]);
 
-  const setRhythm = (rhythm: Rhythm) => { const t = { ...take!, rhythm }; setTake(t); void saveTake(t); };
+  useEffect(() => { void getSetting<number>('zoom').then((z) => { if (z) setZoom(z); }); }, []);
+  const resize = (z: number) => { const v = Math.min(LARGE, Math.max(SMALL, z)); setZoom(v); void setSetting('zoom', v); };
+  /** Applies a correction to the beat or key, and remembers what it replaced. */
+  const change = (c: { rhythm?: Rhythm; fifths?: number }) => {
+    // Read the take as it is now: working out the beat can finish after another change.
+    const now = latest.current!, t = { ...now, ...c };
+    if (now.rhythm) setUndo((u) => [...u, { rhythm: now.rhythm, fifths: now.fifths }]);
+    setTake(t); void saveTake(t);
+  };
   const work = async (tapped?: number[]) => {
     setBeatBusy(true);
     try {
       const r = await readRhythm(take!.result!.notes, tapped, tapped ? take!.rhythm?.beatsPerBar : undefined);
-      if (r) setRhythm(r); else if (tapped) setProblem('There were too few taps to follow.');
+      if (r) change({ rhythm: r }); else if (tapped) setProblem('There were too few taps to follow.');
     } catch (e) { setProblem((e as Error).message); }
     setBeatBusy(false);
   };
@@ -100,10 +110,11 @@ export function TakeScreen({ id }: { id: string }) {
       setPlaying(true); setProblem(undefined);
     } catch { setProblem('Playback could not start. Check the connection and try again.'); }
   };
+  const keep = (blob: Blob, file: string) => { save(blob, file); menu.current?.close(); };
   const savePdf = async () => {
     setMaking(true); setProblem(undefined);
     try { save(await (await import('./pdf')).toPdf(xml, take!.title), `${name}.pdf`); } catch (e) { console.error(e); setProblem('The PDF could not be made. The MusicXML file can be printed from a notation app instead.'); }
-    setMaking(false);
+    setMaking(false); menu.current?.close();
   };
   const pause = () => { player.current?.stop(); setPlaying(false); };
   const drag = useRef<{ y: number; t: number; was: boolean } | undefined>(undefined);
@@ -112,30 +123,21 @@ export function TakeScreen({ id }: { id: string }) {
   if (take === null) return <main class="screen"><header class="bar"><h1>Recording not found</h1></header><button class="btn" onClick={() => go('/')}>Back to recordings</button></main>;
   if (!take) return <main class="screen" />;
   const cents = Math.round((take.tuning ?? running?.tuning)?.cents ?? 0), source = (take.tuning ?? running?.tuning)?.source;
+  const status = problem ? <p style="color:var(--bad)" role="alert">{problem}</p>
+    : running?.error ? <div class="stack"><p style="color:var(--bad)" role="alert">Writing down stopped: {running.error} Your recording is safe.</p><button class="btn" onClick={() => void write(take)}>Try again</button></div>
+    : take.status !== 'done' ? <><p style="margin-bottom:8px">{running?.processed ? `Writing down: ${clock(running.processed)} of ${clock(seconds)}` : 'Getting ready to write this down…'}</p><div class="meter"><i style={{ transform: `scaleX(${seconds ? Math.min(1, (running?.processed ?? 0) / seconds) : 0})` }} /></div></>
+    : undefined;
+  const jump = (t: number) => { const was = playing; if (was) pause(); seek(t); if (was) void play(); };
+  const showSheet = sheet && take.rhythm && view === 'sheet' && !tapping;
   return (
     <main class="screen full">
       <header class="bar">
         <button class="icon" aria-label="Back to recordings" style="margin-left:0" onClick={() => go('/')}><Icon name="back" /></button>
         <input class="title" aria-label="Title" value={take.title} onChange={(e) => { const t = { ...take, title: e.currentTarget.value.trim() || take.title }; setTake(t); void saveTake(t); }} />
-        <button class="icon" aria-label="More" aria-expanded={menu} style="margin-left:0" onClick={() => { setMenu(!menu); setBeatOpen(false); }}><Icon name="more" /></button>
+        <button class="icon" aria-label="Save and more" aria-haspopup="dialog" style="margin-left:0" onClick={() => menu.current?.showModal()}><Icon name="more" /></button>
       </header>
-      <div class="small soft num" style="padding:0 20px 12px">
-        {problem ? <p style="color:var(--bad)" role="alert">{problem}</p>
-          : running?.error ? <div class="stack"><p style="color:var(--bad)" role="alert">Writing down stopped: {running.error} Your recording is safe.</p><button class="btn" onClick={() => void write(take)}>Try again</button></div>
-          : take.status !== 'done' ? <><p style="margin-bottom:8px">{running?.processed ? `Writing down: ${clock(running.processed)} of ${clock(seconds)}` : 'Getting ready to write this down…'}</p><div class="meter"><i style={{ transform: `scaleX(${seconds ? Math.min(1, (running?.processed ?? 0) / seconds) : 0})` }} /></div></>
-          : <p>{result!.notes.length} notes{Math.abs(cents) >= 3 ? `, corrected for ${Math.abs(cents)} cents ${cents < 0 ? 'flat' : 'sharp'}${source === 'estimated' ? ' (judged from the music)' : ''}` : ''}</p>}
-        {score && <p class="warn">Simulated take: accuracy {f1(score).toFixed(0)}. Missed {score.played - score.correct} of {score.played} notes, added {score.written - score.correct}.</p>}
-      </div>
-      {beatOpen && take.rhythm && <BeatPanel rhythm={take.rhythm} busy={beatBusy} fifths={take.fifths} found={findKey(result!.notes).fifths} onKey={(fifths) => { const t = { ...take, fifths }; setTake(t); void saveTake(t); }} onChange={setRhythm} onTap={() => void startTapping()} onAuto={() => void work()} onClose={() => setBeatOpen(false)} />}
-      {menu && <div class="under" style="background:var(--panel)">
-        <button class="btn main" disabled={!sheet || making} onClick={() => void savePdf()}>{making ? 'Making the PDF…' : 'Save sheet music as PDF'}</button>
-        <button class="btn" disabled={!sheet} onClick={() => save(new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`)}>Save MusicXML, to edit in a notation app</button>
-        <button class="btn" disabled={!take.rhythm} onClick={() => save(new Blob([toBarMidi(result!, take.rhythm!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name} with bars.mid`)}>Save MIDI with bars</button>
-        <button class="btn" disabled={take.status !== 'done'} onClick={() => save(new Blob([toMidi(result!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name}.mid`)}>Save MIDI exactly as played</button>
-        <button class="btn" onClick={() => void loadAudio(id).then((a) => save(toWav(a, RATE), `${name}.wav`))}>Save audio (WAV)</button>
-        <button class="btn quiet" onClick={() => { if (confirm(`Delete “${take.title}” and its audio?`)) void deleteTake(id).then(() => go('/', true)); }}>Delete recording</button>
-      </div>}
-      {sheet && take.rhythm && view === 'sheet' && !tapping ? <Sheet xml={xml} score={sheet} rhythm={take.rhythm} zoom={zoom} pos={pos} playing={playing} onSeek={(t) => { const was = playing; if (was) pause(); seek(t); if (was) void play(); }} /> : <div class="stage"
+      {status && <div class="status small soft num">{status}</div>}
+      {showSheet ? <Sheet xml={xml} score={sheet} rhythm={take.rhythm!} zoom={zoom} onZoom={resize} pos={pos} playing={playing} onSeek={jump} /> : <div class="stage"
         onPointerDown={(e) => { if (tapping) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { y: e.clientY, t: pos.current, was: playing }; if (playing) pause(); }}
         onPointerMove={(e) => { const d = drag.current; if (d) seek(d.t + ((e.clientY - d.y) / (e.currentTarget.clientHeight - 96)) * AHEAD); }}
         onPointerUp={() => { if (drag.current?.was) void play(); drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }}>
@@ -144,16 +146,34 @@ export function TakeScreen({ id }: { id: string }) {
       {tapping ? <div class="under">
         <button class="btn main tap" onPointerDown={() => { if (player.current?.playing) { taps.current.push(player.current.time); setTapCount(taps.current.length); } }}>Tap here on every beat<span class="small num">{tapCount ? `${tapCount} taps` : 'Start with the first beat you feel'}</span></button>
         <button class="btn quiet" onClick={() => stopTapping(false)}>Cancel</button>
-      </div> : <div class="under">
-        {take.rhythm && !beatOpen && !menu && <div class="row tools">
+      </div> : <div class="deck">
+        {beatOpen && take.rhythm && <BeatPanel rhythm={take.rhythm} busy={beatBusy} fifths={take.fifths} found={findKey(result!.notes).fifths} canUndo={undo.length > 0}
+          onKey={(fifths) => change({ fifths })} onChange={(rhythm) => change({ rhythm })} onTap={() => void startTapping()} onAuto={() => void work()}
+          onUndo={() => { const t = { ...take, ...undo[undo.length - 1] }; setUndo(undo.slice(0, -1)); setTake(t); void saveTake(t); }} onClose={() => setBeatOpen(false)} />}
+        <div class="transport">
+          <button class="go" aria-label={playing ? 'Pause' : 'Play'} onClick={() => (playing ? pause() : void play())}><Icon name={playing ? 'pause' : 'play'} /></button>
+          <input type="range" aria-label="Position" min={0} max={Math.max(1, seconds)} step={0.1} value={playing ? shown : pos.current} onInput={(e) => { if (playing) pause(); seek(Number(e.currentTarget.value)); }} />
+          <span class="small soft num">{clock(shown)} / {clock(seconds)}</span>
+        </div>
+        {take.rhythm && !beatOpen && <div class="tools">
           <div class="toggle" role="group" aria-label="View"><button aria-pressed={view === 'sheet'} onClick={() => setView('sheet')}>Sheet</button><button aria-pressed={view === 'roll'} onClick={() => setView('roll')}>Keys</button></div>
-          {view === 'sheet' && <><button class="btn size" aria-label="Smaller music" disabled={zoom < 0.45} onClick={() => setZoom(zoom / 1.2)}>−</button><button class="btn size" aria-label="Larger music" disabled={zoom > 1.2} onClick={() => setZoom(zoom * 1.2)}>+</button></>}
-          <button class="btn" onClick={() => setBeatOpen(true)}>Fix the beat</button>
+          <div class="toggle" role="group" aria-label="Sound"><button aria-pressed={!notesMode} onClick={() => { setNotesMode(false); if (playing) void play(false); }}>Recording</button><button aria-pressed={notesMode} disabled={!result} onClick={() => { setNotesMode(true); if (playing) void play(true); }}>Written</button></div>
+          <button class="btn" onClick={() => setBeatOpen(true)}>Fix beat</button>
         </div>}
-        <input type="range" aria-label="Position" min={0} max={Math.max(1, seconds)} step={0.1} value={playing ? shown : pos.current} onInput={(e) => { const was = playing; if (was) pause(); seek(Number(e.currentTarget.value)); }} />
-        {!beatOpen && <div class="toggle"><button aria-pressed={!notesMode} onClick={() => { setNotesMode(false); if (playing) void play(false); }}>Your recording</button><button aria-pressed={notesMode} disabled={!result} onClick={() => { setNotesMode(true); if (playing) void play(true); }}>Written notes</button></div>}
-        <button class="btn main num" onClick={() => (playing ? pause() : void play())}>{playing ? 'Pause' : 'Play'} · {clock(shown)} / {clock(seconds)}</button>
       </div>}
+      <dialog class="menu" ref={menu} aria-label="Save and more" onClick={(e) => { if (e.target === e.currentTarget) menu.current?.close(); }}>
+        <div class="stack">
+          {result && <p class="small soft num">{result.notes.length} notes{Math.abs(cents) >= 3 ? `, corrected for ${Math.abs(cents)} cents ${cents < 0 ? 'flat' : 'sharp'}${source === 'estimated' ? ' (judged from the music)' : ''}` : ''}</p>}
+          {score && <p class="small warn">Simulated take: accuracy {f1(score).toFixed(0)}. Missed {score.played - score.correct} of {score.played} notes, added {score.written - score.correct}.</p>}
+          {showSheet && <div class="row"><button class="btn" disabled={zoom <= SMALL} onClick={() => resize(zoom / 1.2)}>Smaller music</button><button class="btn" disabled={zoom >= LARGE} onClick={() => resize(zoom * 1.2)}>Larger music</button></div>}
+          <button class="btn main" disabled={!sheet || making} onClick={() => void savePdf()}>{making ? 'Making the PDF…' : 'Save sheet music as PDF'}</button>
+          <button class="btn" disabled={!sheet} onClick={() => keep(new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`)}>MusicXML, for notation apps</button>
+          <div class="row"><button class="btn" disabled={!take.rhythm} onClick={() => keep(new Blob([toBarMidi(result!, take.rhythm!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name} with bars.mid`)}>MIDI with bars</button>
+            <button class="btn" disabled={take.status !== 'done'} onClick={() => keep(new Blob([toMidi(result!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name}.mid`)}>MIDI as played</button></div>
+          <button class="btn" onClick={() => void loadAudio(id).then((a) => keep(toWav(a, RATE), `${name}.wav`))}>Save audio (WAV)</button>
+          <div class="row"><button class="btn quiet" style="color:var(--bad)" onClick={() => { if (confirm(`Delete “${take.title}” and its audio?`)) void deleteTake(id).then(() => go('/', true)); }}>Delete recording</button><button class="btn quiet" onClick={() => menu.current?.close()}>Close</button></div>
+        </div>
+      </dialog>
     </main>
   );
 }
