@@ -7,6 +7,7 @@ import { engine, Engine, useGpu } from './engine';
 import type { Progress } from './protocol';
 import type { SimRequest } from './sim.worker';
 import { Bar, go } from './ui';
+import { VersionCheck } from './update';
 
 async function simulate(s: Omit<SimRequest, 'samples'>): Promise<{ pcm: Int16Array; truth: Note[] }> {
   const samples = await loadPiano(), w = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' });
@@ -81,6 +82,7 @@ export function PhoneTest() {
         <label class="field"><span>Room</span><select value={room} onChange={(e) => setRoom(e.currentTarget.value as SimRequest['room'])}><option value="studio">Studio, silent</option><option value="typical">Living room</option><option value="harsh">Echoey and noisy</option></select></label>
         <button class="btn main" disabled={!!busy} onClick={() => void sim()}>{busy === 'sim' ? 'Playing the simulated piano…' : 'Play and write down'}</button>
       </section>
+      <VersionCheck />
     </main>
   );
 }

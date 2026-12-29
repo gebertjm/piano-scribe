@@ -24,7 +24,8 @@ export default defineConfig({
     ortRuntime(),
     preact(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // The app offers updates itself: see src/app/update.tsx.
+      registerType: 'prompt', injectRegister: null,
       manifest: {
         name: 'Piano Scribe', short_name: 'Piano Scribe', description: 'Writes down what you play on an acoustic piano.',
         display: 'standalone', orientation: 'portrait', background_color: '#101113', theme_color: '#101113', start_url: './', scope: './',
@@ -35,7 +36,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{html,js,css,woff2,png}', 'capture-worklet.js'],
-        globIgnores: ['ort/**', 'models/**'],
+        globIgnores: ['ort/**', 'models/**', 'sw-handover.js'],
+        clientsClaim: true, importScripts: ['sw-handover.js'],
         // The runtime, models and samples are large, so they are saved the first time they are used.
         // Pages and workers request the runtime with different headers; one saved copy must serve both.
         runtimeCaching: [{ urlPattern: /\/(ort|samples)\//, handler: 'CacheFirst', options: { cacheName: 'runtime-v1', matchOptions: { ignoreVary: true } } }],

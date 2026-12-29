@@ -28,6 +28,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .row { display: flex; gap: 12px; } .row > .btn { flex: 1; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .note { padding: 14px 16px; border-radius: 12px; background: var(--panel); }
+.note.update { display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 1px solid var(--brass); }
 .note.bad { color: var(--bad); }
 .piano { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 14px 16px; background: var(--panel); border-radius: 12px; border-top: 3px solid var(--felt); }
 .piano > div { flex: 1; min-width: 0; }

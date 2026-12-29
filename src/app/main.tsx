@@ -11,6 +11,7 @@ import { drawNotes, layout, prepare, rangeOf } from './roll';
 import './style.css';
 import { TakeScreen } from './take';
 import { clock, go, route } from './ui';
+import { UpdateCard, watchForUpdates } from './update';
 
 /** The piano whose tuning new recordings are corrected for. */
 export async function currentPiano(): Promise<PianoProfile | undefined> {
@@ -41,6 +42,7 @@ function Home() {
   return (
     <main class="screen">
       <header class="bar"><h1>Piano Scribe</h1><button class="btn quiet" onClick={() => go('/phone')}>Phone test</button></header>
+      <UpdateCard />
       {pianos.length ? (
         <section class="stack">
           <button class="piano" onClick={() => go(piano ? `/piano/${piano.id}` : '/calibrate')}>
@@ -77,4 +79,5 @@ function App() {
   if (page === 'phone') return <PhoneTest />;
   return <Home />;
 }
+watchForUpdates();
 render(<App />, document.getElementById('app')!);

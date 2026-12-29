@@ -10,6 +10,7 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Finds beats and bars in unevenly timed playing. The player can correct them, or tap the beat while listening back.
 - Writes sheet music for both hands, with key signature, voices and ties. It follows playback, and saves as PDF or MusicXML.
 - Plays back the recording or the written notes, and exports WAV and MIDI (as played, or with bars for notation apps).
+- Offers updates with a button, and never restarts during a recording.
 - Works offline after first use.
 - Phone test: measures transcription speed, and scores the app against a simulated piano.
 
