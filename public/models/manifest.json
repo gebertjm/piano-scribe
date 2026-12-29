@@ -1,0 +1,39 @@
+{
+ "net.int8.onnx": {
+  "bytes": 19705709,
+  "parts": [
+   "net.int8.onnx"
+  ],
+  "hash": "594001ac4afb"
+ },
+ "net.onnx": {
+  "bytes": 50865739,
+  "parts": [
+   "net.onnx.part0",
+   "net.onnx.part1",
+   "net.onnx.part2"
+  ],
+  "hash": "eaa3f8b59f54"
+ },
+ "score.onnx": {
+  "bytes": 4348239,
+  "parts": [
+   "score.onnx"
+  ],
+  "hash": "6f5ae7d8e095"
+ },
+ "attr.onnx": {
+  "bytes": 3422782,
+  "parts": [
+   "attr.onnx"
+  ],
+  "hash": "a43291f0f201"
+ },
+ "frontend.bin": {
+  "bytes": 106860,
+  "parts": [
+   "frontend.bin"
+  ],
+  "hash": "11a54f16e728"
+ }
+}
