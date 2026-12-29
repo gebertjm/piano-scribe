@@ -74,7 +74,7 @@ export function timeAt(r: Rhythm, tick: number): number {
   const b = beatOf(r, Math.floor(tick / BEAT));
   return r.beats[b] + (tick / BEAT - b) * (r.beats[b + 1] - r.beats[b]);
 }
-function tickAt(r: Rhythm, t: number): number {
+export function tickAt(r: Rhythm, t: number): number {
   let b = 0;
   while (b < r.beats.length - 2 && r.beats[b + 1] <= t) b++;
   return (b + (t - r.beats[b]) / (r.beats[b + 1] - r.beats[b])) * BEAT;
@@ -191,6 +191,13 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
     bars.push({ number: bar + 1, pickup: bar < 0, length: end - start, beat: start / BEAT, voices: out });
   }
   return { key, beatsPerBar: r.beatsPerBar, compound, bpm, bars, hands };
+}
+
+/** Where every note starts on the page. Ornaments have no place of their own. */
+export function places(s: Score): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const b of s.bars) for (const v of b.voices) for (const p of v.pieces) for (const h of p.heads) if (!h.tieFrom) out.set(h.note, b.beat * BEAT + p.at);
+  return out;
 }
 
 /** How a note was written: where it starts, how long it is with its ties, and what it shares a stem with. Ornaments have no length. */

@@ -61,7 +61,7 @@ export function TakeScreen({ id }: { id: string }) {
     await play(false);
   };
   const stopTapping = (use: boolean) => {
-    const last = take!.result!.notes[take!.result!.notes.length - 1]?.start ?? 0, t = taps.current, gap = t.length > 1 ? (t[t.length - 1] - t[0]) / (t.length - 1) : 0;
+    const last = Math.max(0, ...take!.result!.notes.map((n) => n.start)), t = taps.current, gap = t.length > 1 ? (t[t.length - 1] - t[0]) / (t.length - 1) : 0;
     pause(); seek(0); setTapping(false); setFixing(true);
     if (!use) return;
     if (t.length < 4 || t[t.length - 1] < last - 5 * gap) setProblem('Your taps stopped before the music did, so the beat was left as it was. Tap through to the end.');

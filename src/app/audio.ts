@@ -86,14 +86,16 @@ export class Player {
     await this.ctx.resume();
     const out = new GainNode(this.ctx, { gain: 0.8 }), limit = new DynamicsCompressorNode(this.ctx, { threshold: -12, ratio: 6 });
     out.connect(limit).connect(this.ctx.destination);
+    // Notes moved to another beat can be out of order.
+    const notes = [...t.notes].sort((a, b) => a.start - b.start);
     const sustain = t.pedals.filter((p) => p.kind === 'sustain');
     const ring = (n: Note) => { const p = sustain.find((x) => x.start <= n.end && x.end > n.end); return p ? p.end : n.end; };
     this.origin = this.ctx.currentTime + 0.1 - from; this.playing = true;
-    let i = t.notes.findIndex((n) => n.start >= from);
-    if (i < 0) i = t.notes.length;
+    let i = notes.findIndex((n) => n.start >= from);
+    if (i < 0) i = notes.length;
     const schedule = () => {
-      for (; i < t.notes.length && t.notes[i].start < this.time + 0.5; i++) {
-        const n = t.notes[i], s = nearest(buffers, n.pitch);
+      for (; i < notes.length && notes[i].start < this.time + 0.5; i++) {
+        const n = notes[i], s = nearest(buffers, n.pitch);
         const at = Math.max(this.ctx.currentTime, this.origin + n.start), end = Math.max(at + 0.05, this.origin + ring(n));
         const src = new AudioBufferSourceNode(this.ctx, { buffer: s.b, playbackRate: 2 ** ((n.pitch - s.pitch) / 12) }), g = new GainNode(this.ctx, { gain: (n.velocity / 100) ** 1.7 });
         g.gain.setTargetAtTime(0, end, 0.08);

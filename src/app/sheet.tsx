@@ -85,12 +85,13 @@ export function Sheet({ xml, score, rhythm, zoom, onZoom, pos, playing, onSeek, 
           const d = new lib.current.OpenSheetMusicDisplay(el, { autoResize: false, backend: 'svg', drawTitle: false, drawPartNames: false, drawingParameters: 'compacttight' });
           await d.load(xml);
           d.zoom = zoom; d.render();
-          if (!live) return;
+          // The player may have left the piece in the meantime.
+          if (!live || !scroll.current || !page.current) return;
           // Stay at the same moment in the music, wherever it is now drawn: the current bar if it was in view, else the top line.
-          const s = scroll.current!, old = bars.current, seen = old.filter((b) => b.y + b.h / 2 > s.scrollTop && b.y + b.h / 2 < s.scrollTop + s.clientHeight);
+          const s = scroll.current, old = bars.current, seen = old.filter((b) => b.y + b.h / 2 > s.scrollTop && b.y + b.h / 2 < s.scrollTop + s.clientHeight);
           const now = pos.current ?? 0, playingBar = [...seen].reverse().find((b) => b.t <= now + 0.03), keep = playingBar && playingBar === [...old].reverse().find((b) => b.t <= now + 0.03) ? playingBar : seen[0];
           bars.current = boxes(d, score.bars.map((b) => rhythm.beats[b.beat] ?? 0)); drawn.current = { spots: spots(d, score), count: score.hands.length }; el.style.cssText = '';
-          page.current!.style.cssText = ''; page.current!.replaceChildren(el);
+          page.current.style.cssText = ''; page.current.replaceChildren(el);
           const again = keep && [...bars.current].reverse().find((b) => b.t <= keep.t + 0.03);
           if (again) s.scrollTop = Math.max(0, again.y - Math.max(12, Math.min(keep.y - s.scrollTop, s.clientHeight - again.h - 12)));
         } finally { if (el.parentElement === document.body) el.remove(); }

@@ -1,6 +1,6 @@
 # To do
 
-- Move a single note to another beat.
+- Move everything from one note onwards, for when a pause was written as extra time.
 - Swing, and passages without a pulse.
 - Finding bar lines in very free playing is right 87% of the time on known tunes in simulation, and less on made-up ones. Tapping along fixes it.
 - The recording screen was redesigned for short phone screens (360 by 680 with the address bar showing). Check it again after real use.
