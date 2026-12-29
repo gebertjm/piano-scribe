@@ -163,7 +163,7 @@ export function TakeScreen({ id }: { id: string }) {
             <button class="btn quiet strong" onClick={() => { setFixing(false); setPicked(undefined); }}>Done</button>
           </div>
           {tab === 'beat' ? <BeatTools rhythm={take.rhythm} busy={beatBusy} fifths={take.fifths} found={findKey(result!.notes).fifths} onKey={(fifths) => change({ fifths })} onChange={(rhythm) => change({ rhythm })} onTap={() => void startTapping()} onAuto={() => void work()} />
-            : <NoteTools notes={result!.notes} rhythm={take.rhythm} picked={picked} hand={picked === undefined ? 0 : sheet!.hands[picked]} name={picked === undefined ? '' : pitchName(result!.notes[picked].pitch, sheet!.key)} onPick={pick} onEdit={edit} />}
+            : <NoteTools notes={result!.notes} pedals={result!.pedals} score={sheet!} rhythm={take.rhythm} picked={picked} hand={picked === undefined ? 0 : sheet!.hands[picked]} name={picked === undefined ? '' : pitchName(result!.notes[picked].pitch, sheet!.key)} onPick={pick} onEdit={edit} />}
         </section>}
         <div class="transport">
           <button class="go" aria-label={playing ? 'Pause' : 'Play'} onClick={() => (playing ? pause() : void play())}><Icon name={playing ? 'pause' : 'play'} /></button>

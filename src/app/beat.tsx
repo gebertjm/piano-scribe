@@ -38,6 +38,6 @@ export function BeatTools({ rhythm, busy, fifths, found, onKey, onChange, onTap,
   );
 }
 
-export function Step({ label, less, more, disabled, onLess, onMore, signs = ['‹', '›'] }: { label: string; less: string; more: string; disabled?: boolean; onLess(): void; onMore(): void; signs?: string[] }) {
-  return <div class="step" role="group" aria-label={label}><button aria-label={less} disabled={disabled} onClick={onLess}>{signs[0]}</button><span>{label}</span><button aria-label={more} disabled={disabled} onClick={onMore}>{signs[1]}</button></div>;
+export function Step({ label, less, more, disabled, noLess, noMore, onLess, onMore, signs = ['‹', '›'] }: { label: string; less: string; more: string; disabled?: boolean; noLess?: boolean; noMore?: boolean; onLess(): void; onMore(): void; signs?: string[] }) {
+  return <div class="step" role="group" aria-label={label}><button aria-label={less} disabled={disabled || noLess} onClick={onLess}>{signs[0]}</button><span>{label}</span><button aria-label={more} disabled={disabled || noMore} onClick={onMore}>{signs[1]}</button></div>;
 }

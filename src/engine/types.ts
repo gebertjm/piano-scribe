@@ -10,6 +10,8 @@ export interface Note {
   velocity: number;
   /** Hand chosen by the player: 0 right, 1 left. Otherwise it is worked out. */
   hand?: 0 | 1;
+  /** The player chose where it ends, so it is written exactly that long. */
+  fixedEnd?: true;
 }
 
 export interface Pedal { start: number; end: number; kind: 'sustain' | 'soft' }

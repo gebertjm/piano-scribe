@@ -1,11 +1,12 @@
-import { expect, test } from 'vitest';
-import { addNote, moveHand, movePitch, neighbour, removeNote, type Edited } from '../src/app/notes';
+import { describe, expect, test } from 'vitest';
+import { addNote, changeLength, lengthName, moveHand, movePitch, neighbour, removeNote, type Edited } from '../src/app/notes';
 import { toMusicXml } from '../src/notation/musicxml';
-import { writeScore } from '../src/notation/score';
+import { writeScore, written } from '../src/notation/score';
 import { LOOSE, performWithBeats } from '../src/sim/piece';
 import { Random } from '../src/sim/random';
 import { repertoire } from '../src/sim/repertoire';
-import { findRhythm } from '../src/timing/beats';
+import type { Note, Pedal } from '../src/engine/types';
+import { findRhythm, retime, type Rhythm } from '../src/timing/beats';
 
 const w = repertoire(71)[1], { notes } = performWithBeats(w.notes, 3, LOOSE, w.bpm), rhythm = findRhythm(notes)!;
 const heads = (e: Edited) => writeScore({ notes: e.notes, pedals: [] }, e.rhythm).bars.flatMap((b) => b.voices.flatMap((v) => v.pieces.flatMap((p) => p.heads.map((h) => ({ ...h, staff: v.staff })))));
@@ -41,4 +42,45 @@ test('hundreds of random fixes still give sound bars', () => {
     for (const b of s.bars) for (const v of b.voices) expect(v.pieces.reduce((a, p) => a + p.length, 0)).toBe(b.length);
     expect(xml).not.toMatch(/undefined|NaN/);
   }
+});
+
+describe('lengths', () => {
+  const p0: Pedal[] = [], page = (e: { notes: Note[]; rhythm: Rhythm }) => writeScore({ notes: e.notes, pedals: p0 }, e.rhythm);
+  const whole = (e: { notes: Note[]; rhythm: Rhythm }) => { const s = page(e); for (const b of s.bars) for (const v of b.voices) expect(v.pieces.reduce((a, p) => a + p.length, 0)).toBe(b.length); return s; };
+  test('longer and shorter always do what they say, or are not offered', () => {
+    let offered = 0;
+    for (const w of repertoire(72)) {
+      const { notes } = performWithBeats(w.notes, 5, LOOSE, w.bpm), rhythm = findRhythm(notes)!, s = page({ notes, rhythm });
+      for (let i = 0; i < notes.length; i += 9) for (const by of [1, -1] as const) {
+        const e = changeLength(notes, p0, rhythm, s, i, by), was = written(s, i);
+        if (!e) continue;
+        offered++;
+        const after = whole(e), now = written(after, i)!;
+        expect((now.length - was!.length) * by).toBeGreaterThan(0);
+        expect(lengthName(now.length)).not.toMatch(/beats/);
+        // Nothing disappears, and no other note starts elsewhere.
+        for (const k of [i - 1, i + 1]) if (written(s, k)) expect(written(after, k)?.at).toBe(written(s, k)!.at);
+      }
+    }
+    expect(offered).toBeGreaterThan(100);
+  });
+  test('a chosen length survives doubling the beats, and undoing that', () => {
+    const s = page({ notes, rhythm }), i = notes.findIndex((_, k) => written(s, k)?.length === 24 && changeLength(notes, p0, rhythm, s, k, -1)), e = changeLength(notes, p0, rhythm, s, i, -1)!;
+    const len = written(page(e), i)!.length, twice = retime(rhythm, 'double');
+    expect(written(whole({ notes: e.notes, rhythm: twice }), i)!.length).toBe(len * 2);
+    expect(written(whole({ notes: e.notes, rhythm: retime(twice, 'halve') }), i)!.length).toBe(len);
+  });
+  test('a note can be held under moving ones', () => {
+    const n: Note[] = [...[0, 1, 2, 3].map((k) => ({ start: 0.5 + k * 0.5, end: 0.95 + k * 0.5, pitch: 72 + k, velocity: 70 })), { start: 0.5, end: 0.95, pitch: 64, velocity: 70, hand: 0 as const }].sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+    const r: Rhythm = { beats: [0.5, 1, 1.5, 2, 2.5], beatsPerBar: 4, firstDownbeat: 0, position: n.map((x) => Math.round((x.start - 0.5) * 24)), confidence: [1, 1, 1, 1, 1] };
+    let e: Edited = { notes: n, rhythm: r };
+    for (let k = 0; k < 6; k++) e = changeLength(e.notes, p0, r, page(e), 0, 1) ?? e;
+    expect(written(whole(e), 0)!.length).toBe(96);
+    expect(page(e).bars[0].voices.filter((v) => v.staff === 0).length).toBe(2);
+  });
+  test('many random length changes still give sound bars', () => {
+    const r = new Random(8);
+    let e: Edited = { notes, rhythm };
+    for (let n = 0; n < 150; n++) { e = changeLength(e.notes, p0, e.rhythm, whole(e), Math.floor(r.next() * notes.length), r.pick([1, 1, -1])) ?? e; expect(toMusicXml(page(e), 'x')).not.toMatch(/undefined|NaN/); }
+  });
 });

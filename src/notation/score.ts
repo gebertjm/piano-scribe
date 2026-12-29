@@ -13,7 +13,7 @@ export interface Voice { staff: 0 | 1; voice: 0 | 1; pieces: Piece[] }
 export interface Bar { number: number; pickup: boolean; length: number; /** Beat of the rhythm it starts on. */ beat: number; voices: Voice[] }
 export interface Score { key: Key; beatsPerBar: number; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
 
-interface Event { at: number; end: number; notes: number[]; graces: number[] }
+interface Event { at: number; end: number; notes: number[]; graces: number[]; /** Exact end, when the player chose the length. */ fixed?: number }
 
 /** Puts every note on one grid per beat: sixteenths or triplets, or finer where the beat needs it. */
 function snap(position: number[]): number[] {
@@ -53,22 +53,50 @@ export function symbols(at: number, length: number, rest = false): number[] {
   return out;
 }
 
+/** Position on the page, in 24ths of a beat, to seconds and back. */
+const beatOf = (r: Rhythm, b: number): number => Math.max(0, Math.min(r.beats.length - 2, b));
+export function timeAt(r: Rhythm, tick: number): number {
+  const b = beatOf(r, Math.floor(tick / BEAT));
+  return r.beats[b] + (tick / BEAT - b) * (r.beats[b + 1] - r.beats[b]);
+}
+function tickAt(r: Rhythm, t: number): number {
+  let b = 0;
+  while (b < r.beats.length - 2 && r.beats[b + 1] <= t) b++;
+  return (b + (t - r.beats[b]) / (r.beats[b + 1] - r.beats[b])) * BEAT;
+}
+
+const middle = (events: Event[], pitch: (k: number) => number): number => { const all = events.flatMap((e) => e.notes); return all.reduce((n, k) => n + pitch(k), 0) / all.length; };
+/** Moves notes between a hand's two voices until every length the player chose has room, where that is possible. */
+function makeRoom(voices: Event[][], pitch: (k: number) => number): void {
+  for (const e of voices.flat().filter((x) => x.fixed !== undefined).sort((a, b) => a.at - b.at)) {
+    const v = voices[0].includes(e) ? 0 : 1, during = voices[v].filter((x) => x.at > e.at && x.at < e.fixed!);
+    if (!during.length) continue;
+    const other = voices[1 - v], fits = (x: Event) => !other.some((y) => y.at === x.at || (y.at < x.at && (y.fixed ?? 0) > x.at));
+    const move = (list: Event[]) => { for (const x of list) voices[v].splice(voices[v].indexOf(x), 1); other.push(...list); other.sort((a, b) => a.at - b.at); };
+    const self = fits(e) && !other.some((y) => y.at > e.at && y.at < e.fixed!), rest = during.every(fits);
+    // The upper voice belongs on top.
+    const above = middle([e], pitch) >= middle(during, pitch), stay = above === (v === 0);
+    if (rest && (stay || !self)) move(during); else if (self) move([e]);
+  }
+}
+
 /** Turns played notes and their rhythm into a piano score on two staves. */
 export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?: number): Score {
   const found = findKey(notes), key: Key = fifths === undefined || fifths === found.fifths ? found : { fifths, minor: false };
   const per = r.beatsPerBar * BEAT, lead = r.firstDownbeat * BEAT, tick = snap(r.position);
   const gaps = r.beats.slice(1).map((t, i) => t - r.beats[i]).sort((a, b) => a - b), bpm = Math.round(60 / (gaps[gaps.length >> 1] || 0.6));
   // Bars run from a pickup, if there is one, to the last note struck.
-  const first = Math.min(...tick), final = Math.max(...tick), barOf = (t: number) => Math.floor((t - lead) / per), from = barOf(first), to = barOf(final), limit = lead + (to + 1) * per;
+  const triplets = new Set(tick.filter((t) => t % 3).map((t) => Math.floor(t / BEAT)));
+  const fixed = notes.map((n, i) => {
+    if (!n.fixedEnd) return undefined;
+    // Exact unless the beat has been changed since, and then the nearest place that can be written.
+    const t = tickAt(r, n.end), near = Math.round(t), grid = triplets.has(Math.floor(t / BEAT)) ? 8 : 6;
+    return Math.max(tick[i] + (tick[i] % 3 ? 4 : 3), Math.abs(t - near) < 0.05 && (near % 3 === 0 || near % 4 === 0) ? near : Math.round(t / grid) * grid);
+  });
+  const first = Math.min(...tick), final = Math.max(...tick, ...fixed.map((t) => (t ?? 0) - 1)), barOf = (t: number) => Math.floor((t - lead) / per), from = barOf(first), to = barOf(final), limit = lead + (to + 1) * per;
   const startOf = (b: number) => Math.max(0, lead + b * per);
-  let b = 0;
-  const tickAt = (t: number) => {
-    b = 0;
-    while (b < r.beats.length - 2 && r.beats[b + 1] <= t) b++;
-    return (b + (t - r.beats[b]) / (r.beats[b + 1] - r.beats[b])) * BEAT;
-  };
   // Notes caught by the pedal ring on after the finger lifts, so their length says nothing about how to write them.
-  const release = notes.map((n) => (pedals.some((p) => p.kind === 'sustain' && p.start < n.end - 0.05 && Math.abs(p.end - n.end) < 0.12) ? Infinity : tickAt(n.end)));
+  const release = notes.map((n, i) => fixed[i] ?? (pedals.some((p) => p.kind === 'sustain' && p.start < n.end - 0.05 && Math.abs(p.end - n.end) < 0.12) ? Infinity : tickAt(r, n.end)));
 
   const open = notes.map((_, i) => i).filter((i) => notes[i].hand === undefined), pick = (a: number[]) => open.map((i) => a[i]);
   const split = splitHands(pick(notes.map((n) => n.pitch)), pick(tick), pick(release.map((t) => (t === Infinity ? 0 : t))), BEAT), hands = notes.map((n) => n.hand ?? 0);
@@ -102,12 +130,15 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
         if (o.length) voices[staff][1 - top].push({ ...e, notes: o });
       }
     }
+    for (const line of voices[staff]) for (const e of line) { const chosen = e.notes.map((k) => fixed[k]).filter((t) => t !== undefined); if (chosen.length) e.fixed = Math.max(...chosen); }
+    makeRoom(voices[staff], (k) => notes[k].pitch);
     const struck = new Set(all.map((e) => e.at));
     for (const line of voices[staff]) line.forEach((e, i) => {
       const next = line[i + 1]?.at ?? limit, barEnd = lead + (barOf(e.at) + 1) * per, up = Math.max(...e.notes.map((k) => release[k]));
       // When the hand strikes again on the next bar line, a note is not meant to be held far beyond it.
       const slack = (struck.has(barEnd) ? 1.6 : 0.75) * BEAT, long = up - e.at >= per / 2 && barEnd - up < 1.3 * BEAT && next >= barEnd;
-      if (up === Infinity || (long && up < barEnd + slack)) e.end = Math.min(next, barEnd);
+      if (e.fixed !== undefined) e.end = Math.min(next, e.fixed);
+      else if (up === Infinity || (long && up < barEnd + slack)) e.end = Math.min(next, barEnd);
       // Small gaps are touch, not silence. A short overhang past the bar line is touch too.
       else if (up > next - BEAT) e.end = next > barEnd && up < barEnd + slack ? barEnd : next;
       else { e.end = Math.min(next, Math.max(Math.round(up / BEAT), Math.floor(e.at / BEAT) + 1) * BEAT); if (e.end > barEnd && up < barEnd + slack) e.end = barEnd; }
@@ -143,4 +174,16 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
     bars.push({ number: bar + 1, pickup: bar < 0, length: end - start, beat: start / BEAT, voices: out });
   }
   return { key, beatsPerBar: r.beatsPerBar, bpm, bars, hands };
+}
+
+/** How a note was written: where it starts, how long it is with its ties, and what it shares a stem with. Ornaments have no length. */
+export function written(s: Score, note: number): { at: number; length: number; together: number[] } | undefined {
+  let found: { at: number; length: number; together: number[] } | undefined;
+  for (const b of s.bars) for (const v of b.voices) for (const p of v.pieces) {
+    const h = p.heads.find((x) => x.note === note);
+    if (!h) continue;
+    if (!h.tieFrom) found = { at: b.beat * BEAT + p.at, length: p.length, together: p.heads.map((x) => x.note) };
+    else if (found) found.length += p.length;
+  }
+  return found;
 }
