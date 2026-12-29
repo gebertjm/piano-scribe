@@ -17,7 +17,7 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Phone test: measures transcription speed, and scores the app against a simulated piano.
 
 ## Not built yet
-Moving a single note to another beat, swing, and passages without a pulse. A long hesitation may be written as an extra beat. See `TODO.md`.
+Moving a single note to another beat, swing, and passages without a pulse. Some hesitations are still written as extra time. See `TODO.md`.
 
 ## Run
 ```

@@ -23,7 +23,7 @@ export interface Rhythm {
 export interface Meter { beatsPerBar: number; compound?: boolean }
 export const meterName = (m: Meter): string => (m.compound ? `${m.beatsPerBar * 3}/8` : `${m.beatsPerBar}/4`);
 
-const PHASES = [0, 3, 4, 6, 8, 9];
+const PHASES = [0, 3, 4, 6, 8, 9], THIRDS = [0, 2, 4, 6, 8, 10];
 const STEP = 0.035, SLOWEST = 38, FASTEST = 200, BINS = Math.floor(Math.log(FASTEST / SLOWEST) / STEP) + 1;
 /** Weights of the search, tuned on simulated performances (bench/tune-rhythm.ts). */
 export const TUNE = { quarter: 2.58, third: 3.64, half: 0.653, silent: 0.432, accent: 1.32, drift: 0.0886, slip: 0.0267, stretch: 0.0956, pause: 5.5, tempo: 0.183, spread: 0.586, centre: 80.5, grace: 3.74 };
@@ -49,14 +49,14 @@ export function strikes(notes: Note[], gap = 0.045): Strike[] {
   });
 }
 
-interface Placement { ticks: number[]; period: number[]; cost: number[] }
+export interface Placement { ticks: number[]; period: number[]; cost: number[] }
 
 /**
  * Finds the rhythm and the tempo curve together. Each strike is given a place within the beat and a
  * local tempo; the best path balances simple rhythms, a tempo that changes gradually, and small
  * timing slips. A strike that comes very late can be explained as a pause without slowing the tempo.
  */
-function place(s: Strike[]): Placement {
+export function place(s: Strike[]): Placement {
   const P = PHASES.length, S = P * BINS, n = s.length;
   const PHASE_COST = phaseCost(), back: Int32Array[] = [], moved: Uint8Array[] = [];
   let cost = new Float64Array(S);
@@ -106,6 +106,65 @@ function place(s: Strike[]): Placement {
 }
 const tempoCost = (k: number): number => TUNE.tempo * (Math.log2(60 / PERIOD[k] / TUNE.centre) / TUNE.spread) ** 2;
 const sameGrid = (a: number, b: number): boolean => (a % 3 === 0 && b % 3 === 0) || (a % 4 === 0 && b % 4 === 0);
+
+/** Weights of the second reading, which tells pauses from long notes (bench/tune-pauses.ts). */
+export const FLOW = { struck: 1.1, skipped: 0.396, pause: 1.54, longer: 1.37, least: 0.105, down: 2.41, slip: 0.0243, stretch: 0.0772, prior: 0.957, keep: 0.837, start: 3.23 };
+
+/**
+ * Reads the rhythm again, knowing the pattern of the piece. A gap on its own could be a long note or
+ * a pause, but a beat left empty where this piece nearly always has a note is most likely a pause.
+ * `bar` is how many beats the pattern lasts, and `down` how much each strike sounds like the start of a bar.
+ */
+function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?: number[]): Placement {
+  const n = s.length, spots = Array.from({ length: bar }, (_, b) => phases.map((x) => b * TICKS + x)).flat(), S = spots.length, size = bar * TICKS, W = FLOW;
+  // How often each place in the bar is struck, leaning on how often its place in the beat is.
+  const hits = new Float64Array(S), inBeat = new Float64Array(phases.length), bars = Math.max(1, (p.ticks[n - 1] - p.ticks[0]) / size);
+  const spotOf = (t: number) => { const x = ((t % size) + size) % size; let k = 0; for (let j = 1; j < S; j++) if (Math.abs(spots[j] - x) < Math.abs(spots[k] - x)) k = j; return k; };
+  new Set(p.ticks).forEach((t) => { const k = spotOf(t); hits[k]++; inBeat[k % phases.length]++; });
+  const often = Array.from(hits, (h, k) => Math.min(0.98, Math.max(0.01, (h + (W.prior * inBeat[k % phases.length]) / (bars * bar)) / (bars + W.prior))));
+  const struck = often.map((x) => -W.struck * Math.log(x)), before = [0];
+  for (const x of often) before.push(before[before.length - 1] - W.skipped * Math.log(1 - x));
+  /** Cost of passing over every place between two strikes, `k` whole bars and a bit apart. */
+  const passed = (a: number, c: number, k: number) => (c > a ? before[c] - before[a + 1] : before[S] - before[a + 1] + before[c]) + (k - (c > a ? 0 : 1)) * before[S];
+  // The pace around each strike, not thrown off by a pause.
+  const pace = p.period.map((_, i) => { const near = p.period.slice(Math.max(0, i - 6), i + 7).sort((a, b) => a - b); return near[near.length >> 1]; });
+  // Moving every bar line by a beat needs more evidence than moving some of them.
+  const began = spotOf(p.ticks[0]);
+  let cost = Float64Array.from(struck, (x, c) => x - (down && c === 0 ? W.down * down[0] : 0) + (c === began ? 0 : W.start));
+  const back: Int16Array[] = [], moved: Int32Array[] = [], local = [cost.slice()];
+  for (let i = 1; i < n; i++) {
+    const dt = s[i].time - s[i - 1].time, next = new Float64Array(S).fill(Infinity), from = new Int16Array(S), step = new Int32Array(S), per = (pace[i] + pace[i - 1]) / 2, was = p.ticks[i] - p.ticks[i - 1];
+    for (let a = 0; a < S; a++) {
+      if (dt < 0.13) { const c = cost[a] + TUNE.grace + (dt / 0.05) ** 2 * 0.5; if (c < next[a]) { next[a] = c; from[a] = a; step[a] = 0; } }
+      for (let k = 0; ; k++) {
+        const least = k * size + (k ? 0 : 1);
+        if (k && ((least - size) * per) / TICKS > dt * 1.6 + 0.2) break;
+        for (let c = 0; c < S; c++) {
+          const d = spots[c] - spots[a] + k * size;
+          if (d <= 0) continue;
+          const want = (d * per) / TICKS;
+          if (want > dt * 1.6 + 0.2) break;
+          if (d < TICKS && spots[a] % TICKS && Math.floor(spots[a] / TICKS) === Math.floor(spots[c] / TICKS) && k === 0 && phases.includes(3) && !sameGrid(spots[a] % TICKS, spots[c] % TICKS)) continue;
+          const r = dt - want, sd = Math.sqrt(W.slip ** 2 + (W.stretch * want) ** 2);
+          let slip = 0.5 * (r / sd) ** 2 + Math.log(sd / W.slip);
+          if (r > W.least) slip = Math.min(slip, W.pause + r * W.longer);
+          const v = cost[a] + slip + struck[c] + passed(a, c, k) - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : W.keep);
+          if (v < next[c]) { next[c] = v; from[c] = a; step[c] = d; }
+        }
+      }
+    }
+    back.push(from); moved.push(step); cost = next; local.push(cost);
+  }
+  let end = 0;
+  for (let x = 1; x < S; x++) if (cost[x] < cost[end]) end = x;
+  if (cost[end] === Infinity) return p;
+  const path = new Array<number>(n), ticks = new Array<number>(n);
+  path[n - 1] = end;
+  for (let i = n - 1; i > 0; i--) path[i - 1] = back[i - 1][path[i]];
+  ticks[0] = spots[path[0]];
+  for (let i = 1; i < n; i++) ticks[i] = ticks[i - 1] + moved[i - 1][path[i]];
+  return { ticks, period: pace, cost: p.cost };
+}
 
 /** Time of each beat, read off the strikes on it or drawn between its neighbours. */
 function beatTimes(s: Strike[], p: Placement): number[] {
@@ -246,7 +305,8 @@ function regroup(r: Rhythm, notes: Note[], size: number, from: number, meter: { 
 }
 export const counted = (r: Rhythm, notes: Note[], g: Regrouping): Rhythm => regroup(r, notes, g.eighth * 3, g.from, { beatsPerBar: g.beatsPerBar, firstDownbeat: g.firstDownbeat, compound: true });
 
-function finish(s: Strike[], p: Placement, notes: Note[], beats: number[], meter?: Meter, tapped = false): Rhythm {
+/** The strikes as written, before bars are known. */
+function written(s: Strike[], p: Placement, notes: Note[], beats: number[]): Pick<Rhythm, 'beats' | 'position' | 'confidence'> {
   const position = new Array<number>(notes.length).fill(0), strain = beats.map(() => 0), hits = beats.map(() => 0);
   s.forEach((x, i) => {
     for (const k of x.notes) position[k] = p.ticks[i];
@@ -258,7 +318,11 @@ function finish(s: Strike[], p: Placement, notes: Note[], beats: number[], meter
     for (let j = Math.max(0, b - 2); j <= Math.min(beats.length - 1, b + 2); j++) { c += strain[j]; h += hits[j]; }
     return h ? Math.max(0, Math.min(1, 1.35 - c / h / 4)) : 1;
   });
-  const { clear, ...bars } = findBars(s, p.ticks, notes, beats.length, meter?.compound ? undefined : meter?.beatsPerBar || undefined), plain: Rhythm = { beats, position, confidence, ...bars };
+  return { beats, position, confidence };
+}
+
+function finish(s: Strike[], p: Placement, notes: Note[], beats: number[], meter?: Meter, tapped = false): Rhythm {
+  const { clear, ...bars } = findBars(s, p.ticks, notes, beats.length, meter?.compound ? undefined : meter?.beatsPerBar || undefined), plain: Rhythm = { ...written(s, p, notes, beats), ...bars };
   if (meter && !meter.compound) return plain;
   // Beats the player tapped are theirs: they may split in three, but are not regrouped. Fast taps for 6/8 are its eighths.
   const pace = ((beats.length - 1) * 60) / (beats[beats.length - 1] - beats[0]), ways = countings(s, p.ticks, notes, beats).filter((w) => !tapped || w.eighth === (meter && pace > 130 ? 12 : 4));
@@ -266,12 +330,33 @@ function finish(s: Strike[], p: Placement, notes: Note[], beats: number[], meter
   return (meter || g.score > 0) ? counted(plain, notes, g) : plain;
 }
 
+/** Reads the rhythm once more, now that the bars are known, so that pauses are not written as extra beats. */
+function refine(s: Strike[], p: Placement, r: Rhythm, notes: Note[]): Rhythm {
+  const at = s.map((x) => r.position[x.notes[0]]), n = s.length, m = r.beatsPerBar;
+  if (at[n - 1] <= at[0]) return r;
+  const size = (p.ticks[n - 1] - p.ticks[0]) / (at[n - 1] - at[0]), score = weigh(clues(s, at, notes, r.beats.length, 1, 2), BARS);
+  const mean = score.reduce((a, b) => a + b, 0) / score.length, sd = Math.sqrt(score.reduce((a, b) => a + (b - mean) ** 2, 0) / score.length) || 1;
+  const down = at.map((t) => (t % TICKS ? 0 : ((score[t / TICKS] ?? mean) - mean) / sd));
+  const q = settle(s, { ticks: at.map((t) => t - r.firstDownbeat * TICKS), period: p.period.map((x) => x * size), cost: p.cost }, m, r.compound ? THIRDS : PHASES, down);
+  // Start on the beat of the first note, not on an empty bar.
+  const lead = Math.floor(q.ticks[0] / TICKS);
+  q.ticks = q.ticks.map((t) => t - lead * TICKS);
+  return { ...written(s, q, notes, beatTimes(s, q)), beatsPerBar: m, ...(r.compound ? { compound: true as const } : {}), firstDownbeat: (m - (lead % m)) % m };
+}
+
 /** Works out beats, bars and written rhythm from notes played at a natural, uneven pace. */
 export function findRhythm(notes: Note[], meter?: Meter): Rhythm | undefined {
   const s = strikes(notes);
   if (s.length < 4) return undefined;
-  const p = place(s);
-  return finish(s, p, notes, beatTimes(s, p), meter);
+  return read(s, place(s), notes, meter);
+}
+/** The whole reading after the first pass over the notes. */
+export function read(s: Strike[], first: Placement, notes: Note[], meter?: Meter): Rhythm {
+  const p = settle(s, first, 1, PHASES);
+  let r = finish(s, p, notes, beatTimes(s, p), meter);
+  if (meter && !meter.beatsPerBar) return r;
+  for (let k = 0; k < 2; k++) r = refine(s, p, r, notes);
+  return r;
 }
 
 /**

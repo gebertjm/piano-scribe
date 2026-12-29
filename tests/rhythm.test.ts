@@ -19,13 +19,19 @@ test('follows taps that lag and wobble', () => {
     return rhythmScore(p.notes, p.beats, p.w.beatsPerBar, rhythmFromTaps(p.notes, p.beats.slice(0, last + 1).map((t) => t + 0.06 + 0.03 * r.normal()))!).rhythm;
   }))).toBeGreaterThan(0.93);
 });
-// A long pause can sound like an extra beat, and may be written as one. It must not disturb what follows.
-test('the rhythm resumes unchanged after a pause', () => {
-  const notes = Array.from({ length: 24 }, (_, i) => ({ start: 1 + i * 0.6 + (i >= 13 ? 0.8 : 0), end: 1.5 + i * 0.6 + (i >= 13 ? 0.8 : 0), pitch: 60 + (i % 5), velocity: 70 }));
-  const p = findRhythm(notes)!.position;
-  const step = p.slice(1).map((x, i) => x - p[i]), unit = step[0];
-  expect(step.filter((_, i) => i !== 12).every((d) => d === unit)).toBe(true);
-  expect(step[12]).toBeLessThanOrEqual(unit * 2);
+describe('pauses', () => {
+  const run = (gap: number, at = 13, lengths = (_: number) => 1) => { let t = 1, n = 0; return Array.from({ length: 32 }, (_, i) => { if (i === at) t += gap; const x = { start: t, end: t + lengths(i) * 0.6 - 0.05, pitch: (n % 4 ? 60 : 43) + (i % 5), velocity: 70 }; t += lengths(i) * 0.6; n += lengths(i); return x; }); };
+  const steps = (notes: ReturnType<typeof run>) => { const p = findRhythm(notes)!.position; return p.slice(1).map((x, i) => x - p[i]); };
+  test('are not written as extra time, however long', () => { for (const gap of [0.3, 0.45, 0.6, 0.8, 1.1, 2]) expect(new Set(steps(run(gap))).size, `${gap} s`).toBe(1); });
+  test('are not confused with long notes', () => {
+    const long = (i: number) => (i % 8 === 7 ? 2 : 1), d = steps(run(0, 99, long)), unit = Math.min(...d);
+    expect(d.map((x) => x / unit)).toEqual(d.map((_, i) => long(i)));
+  });
+  test('leave the bar lines after them in place', () => {
+    const bars = (loose: typeof LOOSE) => mean([51, 52, 53, 54].flatMap((seed) => repertoire(seed).filter((w) => !w.name.startsWith('nocturne')).map((w, k) => { const p = performWithBeats(w.notes, seed * 7 + k, loose, w.bpm); return rhythmScore(p.notes, p.beats, w.beatsPerBar, findRhythm(p.notes)!).bars; })));
+    expect(bars({ ...LOOSE, hesitation: 0.05 })).toBeGreaterThan(0.85);
+    expect(bars({ ...LOOSE, hesitation: 0 })).toBeGreaterThan(0.92);
+  });
 });
 describe('corrections', () => {
   const p = all[1], r = findRhythm(p.notes)!;
