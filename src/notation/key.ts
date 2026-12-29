@@ -32,5 +32,9 @@ export function spell(pitch: number, key: Key): Spelled {
   return { step: 'FCGDAEB'[(((f + 1) % 7) + 7) % 7], alter, octave: Math.floor((pitch - alter) / 12) - 1 };
 }
 
+const SIGNS: Record<number, string> = { [-2]: '𝄫', [-1]: '♭', 0: '', 1: '♯', 2: '𝄪' };
+/** Name for people to read, such as F♯4. */
+export const pitchName = (pitch: number, key: Key): string => { const s = spell(pitch, key); return `${s.step}${SIGNS[s.alter]}${s.octave}`; };
+
 const NAMES = ['F♭', 'C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯', 'G♯', 'D♯', 'A♯'];
 export const keyName = (fifths: number): string => `${NAMES[fifths + 8]} major or ${NAMES[fifths + 11]} minor`;

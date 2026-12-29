@@ -26,7 +26,7 @@ for (let k = 0; k < 7; k++) {
       if (!h.tieFrom) { long.set(key + now, x.length); if (h.tieTo) long.set(key + 'open', now); } else { const o = long.get(key + 'open')!; long.set(key + o, long.get(key + o)! + x.length); }
     } })));
     const right = notes.filter((n) => Math.abs((long.get(`${n.pitch}@${Math.round(n.beat * 24)}`) ?? 0) - n.beats * 24) < 6).length;
-    [s.hands.filter((h, i) => h === notes[i].hand).length / notes.length, Number(s.key.fifths === w.fifths), right / notes.length, symbols / notes.length / 100].forEach((v, i) => (sum[i] += v / seeds));
+    [s.hands.filter((h, i) => h === notes[i].writtenHand).length / notes.length, Number(s.key.fifths === w.fifths), right / notes.length, symbols / notes.length / 100].forEach((v, i) => (sum[i] += v / seeds));
     if (out) {
       writeFileSync(`${out}/${k}-${seed}.musicxml`, toMusicXml(s, `${w.name} & <${seed}>`));
       const f = findRhythm(notes); if (f) writeFileSync(`${out}/${k}-${seed}-auto.musicxml`, toMusicXml(writeScore({ notes, pedals: [] }, f), w.name));

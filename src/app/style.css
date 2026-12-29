@@ -44,6 +44,7 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .under { padding: 14px 20px calc(env(safe-area-inset-bottom) + 18px); display: flex; flex-direction: column; gap: 12px; }
 .sheet { touch-action: pan-x pan-y; flex: 1; min-height: 0; overflow: auto; position: relative; background: #f7f4ec; color: #1b1b1b; }
 .sheet .page { position: relative; padding-bottom: 16px; } .sheet .mark { position: absolute; top: 0; left: 0; background: rgba(217, 166, 72, 0.3); border-radius: 6px; pointer-events: none; }
+.sheet .ring { position: absolute; translate: -50% -50%; border: 2.5px solid var(--felt); border-radius: 50%; background: rgba(179, 32, 46, 0.12); pointer-events: none; }
 .sheet .wait { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; background: #f7f4ec; }
 .status { padding: 0 16px 12px; }
 .deck { padding: 6px 16px calc(env(safe-area-inset-bottom) + 10px); display: flex; flex-direction: column; gap: 6px; background: var(--ground); }
@@ -52,8 +53,8 @@ button { border: 0; background: none; padding: 0; cursor: pointer; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; font-size: 0.875rem; } .tools .toggle { flex: 1 1 auto; padding: 2px; } .tools .toggle button { padding: 0 5px; } .tools .btn { flex: none; min-height: 48px; padding: 0 10px; }
 .fix { display: flex; flex-direction: column; gap: 8px; margin: -6px -16px 0; padding: 0 16px 12px; background: var(--panel); font-size: 0.9375rem; }
 .fix .toggle, .fix .step { background: var(--ground); } .fix .row { gap: 8px; } .fix .row > * { flex: 1; min-width: 0; } .fix .btn { min-height: 44px; padding: 0 6px; }
-.fix .head { justify-content: space-between; } .fix .head .btn { flex: none; padding: 0 4px; } .strong.btn { color: var(--text); font-weight: 650; }
-.step { display: flex; align-items: center; border-radius: 12px; } .step span { flex: 1; text-align: center; white-space: nowrap; } .step button { width: 46px; height: 44px; font-size: 1.4rem; line-height: 1; }
+.fix .head { justify-content: space-between; padding-top: 6px; } .fix .head .toggle { flex: 0 1 190px; padding: 3px; } .fix .head .toggle button { min-height: 38px; } .fix .tight { gap: 6px; } .fix .tight .btn { padding: 0 2px; font-size: 0.875rem; } .fix .head .btn { flex: none; padding: 0 4px; } .strong.btn { color: var(--text); font-weight: 650; }
+.step { display: flex; align-items: center; border-radius: 12px; } .step span { flex: 1; text-align: center; white-space: nowrap; } .step button:disabled { opacity: 0.35; } .step button { width: 46px; height: 44px; font-size: 1.4rem; line-height: 1; }
 .fix select { min-height: 44px; padding: 0 8px; border: 0; border-radius: 12px; background: var(--raised); text-overflow: ellipsis; }
 .menu { width: 100%; max-width: 560px; margin: auto auto 0; padding: 20px 20px calc(env(safe-area-inset-bottom) + 12px); border: 0; border-radius: 20px 20px 0 0; background: var(--panel); color: var(--text); max-height: 90dvh; overflow: auto; }
 .menu::backdrop { background: rgba(0, 0, 0, 0.55); } .menu .btn { padding: 10px 12px; min-height: 48px; }

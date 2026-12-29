@@ -4,10 +4,11 @@ import { toBarMidi, toMidi, toWav } from '../engine/midi';
 import type { Rhythm } from '../timing/beats';
 import { compare, f1 } from '../sim/score';
 import { Player } from './audio';
-import { BeatPanel, readRhythm } from './beat';
+import { BeatTools, readRhythm } from './beat';
+import { NoteTools, type Edited } from './notes';
 import { deleteTake, getSetting, getTake, listPianos, loadAudio, saveTake, setSetting, type Take } from './db';
 import { finished, job, resume } from './jobs';
-import { findKey } from '../notation/key';
+import { findKey, pitchName } from '../notation/key';
 import { toMusicXml } from '../notation/musicxml';
 import { writeScore } from '../notation/score';
 import { LARGE, Sheet, SMALL } from './sheet';
@@ -18,9 +19,9 @@ const AHEAD = 6;
 
 export function TakeScreen({ id }: { id: string }) {
   const [take, setTake] = useState<Take | null>(), [notesMode, setNotesMode] = useState(false), [playing, setPlaying] = useState(false), [shown, setShown] = useState(0), [problem, setProblem] = useState<string>();
-  const [beatOpen, setBeatOpen] = useState(false), [beatBusy, setBeatBusy] = useState(false), [tapping, setTapping] = useState(false), [tapCount, setTapCount] = useState(0);
+  const [fixing, setFixing] = useState(false), [tab, setTab] = useState<'beat' | 'notes'>('beat'), [picked, setPicked] = useState<number>(), [beatBusy, setBeatBusy] = useState(false), [tapping, setTapping] = useState(false), [tapCount, setTapCount] = useState(0);
   const taps = useRef<number[]>([]), endTaps = useRef<(() => void) | undefined>(undefined);
-  const [view, setView] = useState<'sheet' | 'roll'>('sheet'), [zoom, setZoom] = useState(0.62), [making, setMaking] = useState(false), [undo, setUndo] = useState<Pick<Take, 'rhythm' | 'fifths'>[]>([]);
+  const [view, setView] = useState<'sheet' | 'roll'>('sheet'), [zoom, setZoom] = useState(0.62), [making, setMaking] = useState(false), [undo, setUndo] = useState<Pick<Take, 'rhythm' | 'fifths' | 'result'>[]>([]);
   const menu = useRef<HTMLDialogElement>(null), latest = useRef(take);
   latest.current = take;
   const canvas = useRef<HTMLCanvasElement>(null), player = useRef<Player | undefined>(undefined), pcm = useRef<Int16Array | undefined>(undefined), pos = useRef(0);
@@ -39,11 +40,11 @@ export function TakeScreen({ id }: { id: string }) {
 
   useEffect(() => { void getSetting<number>('zoom').then((z) => { if (z) setZoom(z); }); }, []);
   const resize = (z: number) => { const v = Math.min(LARGE, Math.max(SMALL, z)); setZoom(v); void setSetting('zoom', v); };
-  /** Applies a correction to the beat or key, and remembers what it replaced. */
-  const change = (c: { rhythm?: Rhythm; fifths?: number }) => {
+  /** Applies a correction to the beat, key or notes, and remembers what it replaced. */
+  const change = (c: { rhythm?: Rhythm; fifths?: number; result?: Transcription }) => {
     // Read the take as it is now: working out the beat can finish after another change.
     const now = latest.current!, t = { ...now, ...c };
-    if (now.rhythm) setUndo((u) => [...u, { rhythm: now.rhythm, fifths: now.fifths }]);
+    if (now.rhythm) setUndo((u) => [...u, { rhythm: now.rhythm, fifths: now.fifths, result: now.result }]);
     setTake(t); void saveTake(t);
   };
   const work = async (tapped?: number[]) => {
@@ -56,12 +57,12 @@ export function TakeScreen({ id }: { id: string }) {
   };
   useEffect(() => { if (take?.status === 'done' && take.result && !take.rhythm) void work(); }, [take?.status]);
   const startTapping = async () => {
-    pause(); seek(0); taps.current = []; setTapCount(0); setProblem(undefined); setNotesMode(false); setBeatOpen(false); setTapping(true);
+    pause(); seek(0); taps.current = []; setTapCount(0); setProblem(undefined); setNotesMode(false); setFixing(false); setTapping(true);
     await play(false);
   };
   const stopTapping = (use: boolean) => {
     const last = take!.result!.notes[take!.result!.notes.length - 1]?.start ?? 0, t = taps.current, gap = t.length > 1 ? (t[t.length - 1] - t[0]) / (t.length - 1) : 0;
-    pause(); seek(0); setTapping(false); setBeatOpen(true);
+    pause(); seek(0); setTapping(false); setFixing(true);
     if (!use) return;
     if (t.length < 4 || t[t.length - 1] < last - 5 * gap) setProblem('Your taps stopped before the music did, so the beat was left as it was. Tap through to the end.');
     else void work(t);
@@ -128,6 +129,14 @@ export function TakeScreen({ id }: { id: string }) {
     : take.status !== 'done' ? <><p style="margin-bottom:8px">{running?.processed ? `Writing down: ${clock(running.processed)} of ${clock(seconds)}` : 'Getting ready to write this down…'}</p><div class="meter"><i style={{ transform: `scaleX(${seconds ? Math.min(1, (running?.processed ?? 0) / seconds) : 0})` }} /></div></>
     : undefined;
   const jump = (t: number) => { const was = playing; if (was) pause(); seek(t); if (was) void play(); };
+  const hear = (pitch: number) => { player.current ??= new Player(); void player.current.strike(pitch).catch(() => {}); };
+  const pick = (i: number) => { const n = result!.notes[i]; if (playing) pause(); setPicked(i); seek(n.start); hear(n.pitch); };
+  const edit = (e: Edited) => {
+    if (e.notes === result!.notes) return;
+    if (playing) pause();
+    change({ result: { ...result!, notes: e.notes }, rhythm: e.rhythm }); setPicked(e.picked);
+    if (e.picked !== undefined) hear(e.notes[e.picked].pitch);
+  };
   const showSheet = sheet && take.rhythm && view === 'sheet' && !tapping;
   return (
     <main class="screen full">
@@ -137,7 +146,7 @@ export function TakeScreen({ id }: { id: string }) {
         <button class="icon" aria-label="Save and more" aria-haspopup="dialog" style="margin-left:0" onClick={() => menu.current?.showModal()}><Icon name="more" /></button>
       </header>
       {status && <div class="status small soft num">{status}</div>}
-      {showSheet ? <Sheet xml={xml} score={sheet} rhythm={take.rhythm!} zoom={zoom} onZoom={resize} pos={pos} playing={playing} onSeek={jump} /> : <div class="stage"
+      {showSheet ? <Sheet xml={xml} score={sheet} rhythm={take.rhythm!} zoom={zoom} onZoom={resize} pos={pos} playing={playing} onSeek={jump} picking={fixing && tab === 'notes'} picked={picked} onPick={pick} /> : <div class="stage"
         onPointerDown={(e) => { if (tapping) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { y: e.clientY, t: pos.current, was: playing }; if (playing) pause(); }}
         onPointerMove={(e) => { const d = drag.current; if (d) seek(d.t + ((e.clientY - d.y) / (e.currentTarget.clientHeight - 96)) * AHEAD); }}
         onPointerUp={() => { if (drag.current?.was) void play(); drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }}>
@@ -147,18 +156,24 @@ export function TakeScreen({ id }: { id: string }) {
         <button class="btn main tap" onPointerDown={() => { if (player.current?.playing) { taps.current.push(player.current.time); setTapCount(taps.current.length); } }}>Tap here on every beat<span class="small num">{tapCount ? `${tapCount} taps` : 'Start with the first beat you feel'}</span></button>
         <button class="btn quiet" onClick={() => stopTapping(false)}>Cancel</button>
       </div> : <div class="deck">
-        {beatOpen && take.rhythm && <BeatPanel rhythm={take.rhythm} busy={beatBusy} fifths={take.fifths} found={findKey(result!.notes).fifths} canUndo={undo.length > 0}
-          onKey={(fifths) => change({ fifths })} onChange={(rhythm) => change({ rhythm })} onTap={() => void startTapping()} onAuto={() => void work()}
-          onUndo={() => { const t = { ...take, ...undo[undo.length - 1] }; setUndo(undo.slice(0, -1)); setTake(t); void saveTake(t); }} onClose={() => setBeatOpen(false)} />}
+        {fixing && take.rhythm && <section class="fix" aria-label="Fix the music">
+          <div class="row head">
+            <button class="btn quiet" disabled={!undo.length || beatBusy} onClick={() => { const t = { ...take, ...undo[undo.length - 1] }; if (t.result!.notes.length !== result!.notes.length) setPicked(undefined); setUndo(undo.slice(0, -1)); setTake(t); void saveTake(t); }}>Undo</button>
+            <div class="toggle" role="group" aria-label="What to fix"><button aria-pressed={tab === 'beat'} onClick={() => setTab('beat')}>Beat</button><button aria-pressed={tab === 'notes'} disabled={beatBusy} onClick={() => { setTab('notes'); setView('sheet'); }}>Notes</button></div>
+            <button class="btn quiet strong" onClick={() => { setFixing(false); setPicked(undefined); }}>Done</button>
+          </div>
+          {tab === 'beat' ? <BeatTools rhythm={take.rhythm} busy={beatBusy} fifths={take.fifths} found={findKey(result!.notes).fifths} onKey={(fifths) => change({ fifths })} onChange={(rhythm) => change({ rhythm })} onTap={() => void startTapping()} onAuto={() => void work()} />
+            : <NoteTools notes={result!.notes} rhythm={take.rhythm} picked={picked} hand={picked === undefined ? 0 : sheet!.hands[picked]} name={picked === undefined ? '' : pitchName(result!.notes[picked].pitch, sheet!.key)} onPick={pick} onEdit={edit} />}
+        </section>}
         <div class="transport">
           <button class="go" aria-label={playing ? 'Pause' : 'Play'} onClick={() => (playing ? pause() : void play())}><Icon name={playing ? 'pause' : 'play'} /></button>
           <input type="range" aria-label="Position" min={0} max={Math.max(1, seconds)} step={0.1} value={playing ? shown : pos.current} onInput={(e) => { if (playing) pause(); seek(Number(e.currentTarget.value)); }} />
           <span class="small soft num">{clock(shown)} / {clock(seconds)}</span>
         </div>
-        {take.rhythm && !beatOpen && <div class="tools">
+        {take.rhythm && !fixing && <div class="tools">
           <div class="toggle" role="group" aria-label="View"><button aria-pressed={view === 'sheet'} onClick={() => setView('sheet')}>Sheet</button><button aria-pressed={view === 'roll'} onClick={() => setView('roll')}>Keys</button></div>
           <div class="toggle" role="group" aria-label="Sound"><button aria-pressed={!notesMode} onClick={() => { setNotesMode(false); if (playing) void play(false); }}>Recording</button><button aria-pressed={notesMode} disabled={!result} onClick={() => { setNotesMode(true); if (playing) void play(true); }}>Written</button></div>
-          <button class="btn" onClick={() => setBeatOpen(true)}>Fix beat</button>
+          <button class="btn" onClick={() => setFixing(true)}>Fix</button>
         </div>}
       </div>}
       <dialog class="menu" ref={menu} aria-label="Save and more" onClick={(e) => { if (e.target === e.currentTarget) menu.current?.close(); }}>

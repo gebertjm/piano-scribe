@@ -6,9 +6,9 @@ import { findKey, spell, type Key, type Spelled } from './key';
 /** Lengths are counted in 24ths of a beat, which fits thirty-seconds and sextuplets. */
 export const BEAT = 24;
 
-export interface Head extends Spelled { pitch: number; tieFrom: boolean; tieTo: boolean }
+export interface Head extends Spelled { pitch: number; /** Which of the notes given this is. */ note: number; tieFrom: boolean; tieTo: boolean }
 /** One written symbol: a note, a chord, or a rest when it has no heads. */
-export interface Piece { at: number; length: number; heads: Head[]; graces: Spelled[]; hidden: boolean }
+export interface Piece { at: number; length: number; heads: Head[]; graces: (Spelled & { pitch: number; note: number })[]; hidden: boolean }
 export interface Voice { staff: 0 | 1; voice: 0 | 1; pieces: Piece[] }
 export interface Bar { number: number; pickup: boolean; length: number; /** Beat of the rhythm it starts on. */ beat: number; voices: Voice[] }
 export interface Score { key: Key; beatsPerBar: number; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
@@ -70,7 +70,9 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
   // Notes caught by the pedal ring on after the finger lifts, so their length says nothing about how to write them.
   const release = notes.map((n) => (pedals.some((p) => p.kind === 'sustain' && p.start < n.end - 0.05 && Math.abs(p.end - n.end) < 0.12) ? Infinity : tickAt(n.end)));
 
-  const hands = splitHands(notes.map((n) => n.pitch), tick, release.map((t) => (t === Infinity ? 0 : t)), BEAT);
+  const open = notes.map((_, i) => i).filter((i) => notes[i].hand === undefined), pick = (a: number[]) => open.map((i) => a[i]);
+  const split = splitHands(pick(notes.map((n) => n.pitch)), pick(tick), pick(release.map((t) => (t === Infinity ? 0 : t))), BEAT), hands = notes.map((n) => n.hand ?? 0);
+  open.forEach((i, k) => { hands[i] = split[k] as 0 | 1; });
   const voices: Event[][][] = [[[], []], [[], []]];
   for (const staff of [0, 1]) {
     const chords = new Map<number, Event>();
@@ -128,8 +130,8 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
           if (x > at) rest(at, x);
           let t = x;
           sizes.forEach((d, i) => {
-            const heads = e.notes.map((k) => ({ ...spell(notes[k].pitch, key), pitch: notes[k].pitch, tieFrom: t > e.at, tieTo: t + d < e.end })).sort((p, q) => p.pitch - q.pitch);
-            pieces.push({ at: t - start, length: d, heads, graces: i || t > e.at ? [] : e.graces.map((k) => spell(notes[k].pitch, key)), hidden: false });
+            const heads = e.notes.map((k) => ({ ...spell(notes[k].pitch, key), pitch: notes[k].pitch, note: k, tieFrom: t > e.at, tieTo: t + d < e.end })).sort((p, q) => p.pitch - q.pitch);
+            pieces.push({ at: t - start, length: d, heads, graces: i || t > e.at ? [] : e.graces.map((k) => ({ ...spell(notes[k].pitch, key), pitch: notes[k].pitch, note: k })), hidden: false });
             t += d;
           });
           at = y;

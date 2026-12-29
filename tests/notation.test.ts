@@ -11,7 +11,7 @@ const known = (p: (typeof all)[number]): Rhythm => ({ beats: p.beats, beatsPerBa
 const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 
 test('gives notes to the hand that played them', () => {
-  expect(mean(all.map((p) => { const { hands } = writeScore({ notes: p.notes, pedals: [] }, known(p)); return hands.filter((h, i) => h === p.notes[i].hand).length / hands.length; }))).toBeGreaterThan(0.95);
+  expect(mean(all.map((p) => { const { hands } = writeScore({ notes: p.notes, pedals: [] }, known(p)); return hands.filter((h, i) => h === p.notes[i].writtenHand).length / hands.length; }))).toBeGreaterThan(0.95);
 });
 test('finds the key signature', () => {
   expect(mean(all.map((p) => Number(writeScore({ notes: p.notes, pedals: [] }, known(p)).key.fifths === p.w.fifths)))).toBeGreaterThan(0.85);

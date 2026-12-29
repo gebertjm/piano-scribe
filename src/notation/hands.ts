@@ -6,6 +6,7 @@ const LOW = 43, HIGH = 80, S = HIGH - LOW + 1;
  * between the hands, chords a hand can reach (counting keys it is still holding, up to `until`), and each hand near its usual part of the keyboard.
  */
 export function splitHands(pitch: number[], tick: number[], until: number[], beat: number): number[] {
+  if (!pitch.length) return [];
   const order = pitch.map((_, i) => i).sort((a, b) => tick[a] - tick[b]), onsets: number[][] = [];
   for (const i of order) { const g = onsets[onsets.length - 1]; if (g && tick[g[0]] === tick[i]) g.push(i); else onsets.push([i]); }
   const back: Uint8Array[] = [];

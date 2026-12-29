@@ -8,6 +8,8 @@ export interface Note {
   /** MIDI number of the key that was pressed. */
   pitch: number;
   velocity: number;
+  /** Hand chosen by the player: 0 right, 1 left. Otherwise it is worked out. */
+  hand?: 0 | 1;
 }
 
 export interface Pedal { start: number; end: number; kind: 'sustain' | 'soft' }

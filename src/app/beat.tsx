@@ -14,31 +14,30 @@ export function readRhythm(notes: Note[], taps?: number[], beatsPerBar?: number)
 
 const signature = (f: number) => (f ? `${Math.abs(f)} ${f > 0 ? 'sharp' : 'flat'}${Math.abs(f) > 1 ? 's' : ''}` : 'no sharps or flats');
 
-interface Props { rhythm: Rhythm; busy: boolean; fifths?: number; found: number; canUndo: boolean; onKey(f?: number): void; onChange(r: Rhythm): void; onTap(): void; onAuto(): void; onUndo(): void; onClose(): void }
+interface Props { rhythm: Rhythm; busy: boolean; fifths?: number; found: number; onKey(f?: number): void; onChange(r: Rhythm): void; onTap(): void; onAuto(): void }
 
-/** Kept low, so the music stays in sight while it is being corrected. */
-export function BeatPanel({ rhythm, busy, fifths, found, canUndo, onKey, onChange, onTap, onAuto, onUndo, onClose }: Props) {
+export function BeatTools({ rhythm, busy, fifths, found, onKey, onChange, onTap, onAuto }: Props) {
   const shift = (times: number) => { let r = rhythm; for (let i = 0; i < times; i++) r = retime(r, 'shift'); onChange(r); };
   return (
-    <section class="fix" aria-label="Beat and key">
-      <div class="row head">
-        <button class="btn quiet" disabled={!canUndo || busy} onClick={onUndo}>Undo</button>
-        <button class="btn quiet" disabled={busy} onClick={onAuto}>{busy ? 'Working…' : 'Automatic'}</button>
-        <button class="btn quiet strong" onClick={onClose}>Done</button>
-      </div>
+    <>
       <div class="toggle" role="group" aria-label="Beats in a bar">{[2, 3, 4].map((n) => <button key={n} aria-pressed={rhythm.beatsPerBar === n} onClick={() => onChange(retime(rhythm, { beatsPerBar: n }))}>{n} in a bar</button>)}</div>
       <div class="row">
-        <div class="step" role="group" aria-label="Move bar lines"><button aria-label="Bar lines one beat earlier" onClick={() => shift(rhythm.beatsPerBar - 1)}>‹</button><span>Bar lines</span><button aria-label="Bar lines one beat later" onClick={() => shift(1)}>›</button></div>
+        <Step label="Bar lines" less="Bar lines one beat earlier" more="Bar lines one beat later" onLess={() => shift(rhythm.beatsPerBar - 1)} onMore={() => shift(1)} />
         <select aria-label="Key signature" value={fifths ?? 'auto'} onChange={(e) => onKey(e.currentTarget.value === 'auto' ? undefined : Number(e.currentTarget.value))}>
           <option value="auto">Key: {signature(found)}</option>
           {[0, 1, 2, 3, 4, 5, 6, -1, -2, -3, -4, -5, -6].map((f) => <option key={f} value={f}>{signature(f)} ({keyName(f)})</option>)}
         </select>
       </div>
-      <div class="row">
-        <button class="btn" onClick={() => onChange(retime(rhythm, 'halve'))} aria-label="Half as many beats">Beats ÷ 2</button>
-        <button class="btn" onClick={() => onChange(retime(rhythm, 'double'))} aria-label="Twice as many beats">Beats × 2</button>
+      <div class="row tight">
+        <button class="btn" aria-label="Half as many beats" onClick={() => onChange(retime(rhythm, 'halve'))}>Beats ÷ 2</button>
+        <button class="btn" aria-label="Twice as many beats" onClick={() => onChange(retime(rhythm, 'double'))}>Beats × 2</button>
         <button class="btn" disabled={busy} onClick={onTap}>Tap along</button>
+        <button class="btn" aria-label="Work out the beat automatically" disabled={busy} onClick={onAuto}>{busy ? 'Wait…' : 'Auto'}</button>
       </div>
-    </section>
+    </>
   );
+}
+
+export function Step({ label, less, more, disabled, onLess, onMore, signs = ['‹', '›'] }: { label: string; less: string; more: string; disabled?: boolean; onLess(): void; onMore(): void; signs?: string[] }) {
+  return <div class="step" role="group" aria-label={label}><button aria-label={less} disabled={disabled} onClick={onLess}>{signs[0]}</button><span>{label}</span><button aria-label={more} disabled={disabled} onClick={onMore}>{signs[1]}</button></div>;
 }

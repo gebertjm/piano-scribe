@@ -43,11 +43,14 @@ export function loadPiano(): Promise<Sample[]> {
   })().catch((e) => { samples = undefined; throw e; }));
 }
 
+const nearest = <T extends { pitch: number }>(all: T[], pitch: number): T => all.reduce((p, c) => (Math.abs(c.pitch - pitch) < Math.abs(p.pitch - pitch) ? c : p));
+
 /** Plays either the recording itself or the written notes on a sampled piano. */
 export class Player {
   private readonly ctx = new AudioContext({ sampleRate: RATE });
   private stopNow: () => void = () => {};
   private origin = 0;
+  private bank: Promise<{ pitch: number; b: AudioBuffer }[]> | undefined;
   playing = false;
   get time(): number { return this.playing ? this.ctx.currentTime - this.origin : 0; }
 
@@ -63,11 +66,24 @@ export class Player {
     this.stopNow = () => s.stop();
   }
 
+  private buffers(): Promise<{ pitch: number; b: AudioBuffer }[]> {
+    return (this.bank ??= loadPiano().then((piano) => piano.map((s) => { const b = this.ctx.createBuffer(1, s.data.length, RATE); b.copyToChannel(s.data as Float32Array<ArrayBuffer>, 0); return { pitch: s.pitch, b }; })).catch((e) => { this.bank = undefined; throw e; }));
+  }
+
+  /** Sounds one key briefly, to check a note by ear. */
+  async strike(pitch: number): Promise<void> {
+    const buffers = await this.buffers();
+    await this.ctx.resume();
+    const s = nearest(buffers, pitch), at = this.ctx.currentTime, g = new GainNode(this.ctx, { gain: 0.5 });
+    g.gain.setTargetAtTime(0, at + 0.7, 0.1);
+    const src = new AudioBufferSourceNode(this.ctx, { buffer: s.b, playbackRate: 2 ** ((pitch - s.pitch) / 12) });
+    src.connect(g).connect(this.ctx.destination); src.start(at); src.stop(at + 1.3);
+  }
+
   async playNotes(t: Transcription, from: number): Promise<void> {
-    const piano = await loadPiano();
+    const buffers = await this.buffers();
     this.stop();
     await this.ctx.resume();
-    const buffers = piano.map((s) => { const b = this.ctx.createBuffer(1, s.data.length, RATE); b.copyToChannel(s.data as Float32Array<ArrayBuffer>, 0); return { pitch: s.pitch, b }; });
     const out = new GainNode(this.ctx, { gain: 0.8 }), limit = new DynamicsCompressorNode(this.ctx, { threshold: -12, ratio: 6 });
     out.connect(limit).connect(this.ctx.destination);
     const sustain = t.pedals.filter((p) => p.kind === 'sustain');
@@ -77,7 +93,7 @@ export class Player {
     if (i < 0) i = t.notes.length;
     const schedule = () => {
       for (; i < t.notes.length && t.notes[i].start < this.time + 0.5; i++) {
-        const n = t.notes[i], s = buffers.reduce((p, c) => (Math.abs(c.pitch - n.pitch) < Math.abs(p.pitch - n.pitch) ? c : p));
+        const n = t.notes[i], s = nearest(buffers, n.pitch);
         const at = Math.max(this.ctx.currentTime, this.origin + n.start), end = Math.max(at + 0.05, this.origin + ring(n));
         const src = new AudioBufferSourceNode(this.ctx, { buffer: s.b, playbackRate: 2 ** ((n.pitch - s.pitch) / 12) }), g = new GainNode(this.ctx, { gain: (n.velocity / 100) ** 1.7 });
         g.gain.setTargetAtTime(0, end, 0.08);

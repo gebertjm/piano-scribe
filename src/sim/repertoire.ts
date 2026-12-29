@@ -22,7 +22,7 @@ const minuet: Line = [
 export function repertoire(seed: number): Written[] {
   const r = new Random(seed), up = r.pick([-3, 0, 2, 4]);
   // Everything below this is written for the left hand.
-  const move = (n: ScoreNote[], split: number) => n.map((x) => ({ ...x, pitch: x.pitch + up, hand: x.hand ?? (x.pitch < split ? 1 : 0) }));
+  const move = (n: ScoreNote[], split: number) => n.map((x) => ({ ...x, pitch: x.pitch + up, writtenHand: x.writtenHand ?? (x.pitch < split ? 1 : 0) }));
   const bars = (count: number, f: (bar: number) => ScoreNote[]) => Array.from({ length: count }, (_, b) => f(b)).flat();
   const roots = [48, 53, 55, 48, 45, 50, 43, 48], tune = (b: number) => roots[b % 8] + 24;
   // Chords on A and D are minor, which keeps the music in C.
@@ -37,7 +37,7 @@ export function repertoire(seed: number): Written[] {
       { beat: b * 3, beats: 1, pitch: roots[b % 8] - 12, velocity: v(66) }, ...[1, 2].flatMap((k) => [0, third(b), 7].map((p) => ({ beat: b * 3 + k, beats: 0.8, pitch: roots[b % 8] + p, velocity: v(42) }))),
       ...(b % 2 ? [{ beat: b * 3, beats: 2, pitch: tune(b), velocity: v(74) }, { beat: b * 3 + 2, beats: 1, pitch: tune(b) + 2, velocity: v(70) }] : [{ beat: b * 3, beats: 3, pitch: tune(b) + third(b), velocity: v(76) }])]), 63) },
     { name: 'nocturne (triplets)', beatsPerBar: 4, bpm: 66, fifths: sharps(up), notes: move(bars(8, (b) => [
-      ...Array.from({ length: 12 }, (_, i) => ({ beat: b * 4 + i / 3, beats: 1 / 3, pitch: roots[b % 8] - (i % 6 ? 0 : 12) + [0, 7, 12, 12 + third(b), 12, 7][i % 6], velocity: v(40), hand: 1 })),
+      ...Array.from({ length: 12 }, (_, i) => ({ beat: b * 4 + i / 3, beats: 1 / 3, pitch: roots[b % 8] - (i % 6 ? 0 : 12) + [0, 7, 12, 12 + third(b), 12, 7][i % 6], velocity: v(40), writtenHand: 1 })),
       { beat: b * 4, beats: 2, pitch: tune(b) + third(b), velocity: v(76) }, { beat: b * 4 + 2, beats: 1, pitch: tune(b) + 7, velocity: v(74) }, { beat: b * 4 + 3, beats: 1, pitch: tune(b) + 5, velocity: v(72) }]), 0) },
     { name: 'broken chords (Alberti)', beatsPerBar: 4, bpm: 100, fifths: sharps(up), notes: move(bars(10, (b) => [
       ...Array.from({ length: 8 }, (_, i) => ({ beat: b * 4 + i / 2, beats: 0.5, pitch: roots[b % 8] + [0, 7, third(b), 7][i % 4], velocity: v(48) })),

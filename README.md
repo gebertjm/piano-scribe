@@ -6,6 +6,7 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Records with the phone's speech filters off, and saves audio as it arrives so an interrupted take can be recovered.
 - Writes down notes, loudness and pedal in 16-second segments while you are still playing.
 - Calibrates a piano from 17 single keys. Without calibration, overall tuning is judged from the music (up to 50 cents either way).
+- Lets the player fix single notes in the sheet music: pitch, hand, adding and deleting, with undo.
 - Finds beats and bars in unevenly timed playing. The player can correct them, or tap the beat while listening back.
 - Writes sheet music for both hands, with key signature, voices and ties. It follows playback, and saves as PDF or MusicXML.
 - Plays back the recording or the written notes, and exports WAV and MIDI (as played, or with bars for notation apps).
@@ -13,7 +14,7 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Phone test: measures transcription speed, and scores the app against a simulated piano.
 
 ## Not built yet
-Correcting single notes, swing, and passages without a pulse. A long hesitation may be written as an extra beat. See `TODO.md`.
+Changing the length of a single note, swing, and passages without a pulse. A long hesitation may be written as an extra beat. See `TODO.md`.
 
 ## Run
 ```
