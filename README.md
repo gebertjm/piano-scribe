@@ -12,6 +12,7 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Plays back the recording or the written notes, and exports WAV and MIDI (as played, or with bars for notation apps).
 - Offers updates with a button, and never restarts during a recording.
 - Works offline after first use.
+- Settings: checks for updates and opens the phone test.
 - Phone test: measures transcription speed, and scores the app against a simulated piano.
 
 ## Not built yet

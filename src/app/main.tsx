@@ -8,6 +8,7 @@ import { finished, job } from './jobs';
 import { PhoneTest } from './phonetest';
 import { Record } from './record';
 import { drawNotes, layout, prepare, rangeOf } from './roll';
+import { Settings } from './settings';
 import './style.css';
 import { TakeScreen } from './take';
 import { clock, go, route } from './ui';
@@ -41,7 +42,7 @@ function Home() {
   const status = (t: Take) => t.id === job.value?.takeId && !job.value.error ? 'Writing down…' : t.status === 'done' ? `${t.result!.notes.length} notes` : t.status === 'recording' ? 'Interrupted, open to recover' : 'Not written down yet';
   return (
     <main class="screen">
-      <header class="bar"><h1>Piano Scribe</h1><button class="btn quiet" onClick={() => go('/phone')}>Phone test</button></header>
+      <header class="bar"><h1>Piano Scribe</h1><button class="btn quiet" onClick={() => go('/settings')}>Settings</button></header>
       <UpdateCard />
       {pianos.length ? (
         <section class="stack">
@@ -63,7 +64,7 @@ function Home() {
           <li key={t.id}><button onClick={() => go(`/take/${t.id}`)}><strong>{t.title}</strong><Thumb take={t} /><span class="small soft num">{t.status === 'recording' ? '' : `${clock(t.seconds)} · `}{status(t)}</span></button></li>
         ))}</ul>
       ) : (
-        <div class="empty"><h2>Nothing recorded yet</h2><p class="soft">Put the phone near the piano, press Record and play. No piano nearby? The phone test can play a simulated one.</p></div>
+        <div class="empty"><h2>Nothing recorded yet</h2><p class="soft">Put the phone near the piano, press Record and play. No piano nearby? The phone test in Settings can play a simulated one.</p></div>
       ))}
       <div class="dock"><button class="btn main" onClick={() => go('/record')}>Record</button></div>
     </main>
@@ -76,6 +77,7 @@ function App() {
   if (page === 'take') return <TakeScreen key={id} id={id} />;
   if (page === 'calibrate') return <Calibrate />;
   if (page === 'piano') return <Calibrate key={id} view={id} />;
+  if (page === 'settings') return <Settings />;
   if (page === 'phone') return <PhoneTest />;
   return <Home />;
 }

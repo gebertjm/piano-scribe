@@ -7,7 +7,6 @@ import { engine, Engine, useGpu } from './engine';
 import type { Progress } from './protocol';
 import type { SimRequest } from './sim.worker';
 import { Bar, go } from './ui';
-import { VersionCheck } from './update';
 
 async function simulate(s: Omit<SimRequest, 'samples'>): Promise<{ pcm: Int16Array; truth: Note[] }> {
   const samples = await loadPiano(), w = new Worker(new URL('./sim.worker.ts', import.meta.url), { type: 'module' });
@@ -58,7 +57,7 @@ export function PhoneTest() {
   const report = [navigator.userAgent, `cores ${navigator.hardwareConcurrency}, multi-threading ${crossOriginIsolated}, gpu ${adapter || 'none'}, jspi ${'Suspending' in WebAssembly}`, cpu && `processor: ${show(cpu)} (${cpu.segment.toFixed(1)} s per segment, ${cpu.threads} threads; ${cpu.parts})`, gpu && (typeof gpu === 'string' ? `graphics chip failed: ${gpu}` : `graphics chip: ${show(gpu)} (${gpu.segment.toFixed(1)} s per segment; ${gpu.parts})`)].filter(Boolean).join('\n');
   return (
     <main class="screen">
-      <Bar title="Phone test" />
+      <Bar title="Phone test" back="/settings" />
       {error && <p class="note bad" role="alert">{error}</p>}
       <section class="stack">
         <h2>Speed</h2>
@@ -82,7 +81,6 @@ export function PhoneTest() {
         <label class="field"><span>Room</span><select value={room} onChange={(e) => setRoom(e.currentTarget.value as SimRequest['room'])}><option value="studio">Studio, silent</option><option value="typical">Living room</option><option value="harsh">Echoey and noisy</option></select></label>
         <button class="btn main" disabled={!!busy} onClick={() => void sim()}>{busy === 'sim' ? 'Playing the simulated piano…' : 'Play and write down'}</button>
       </section>
-      <VersionCheck />
     </main>
   );
 }
