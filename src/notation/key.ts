@@ -1,0 +1,36 @@
+/** Key signature: sharps when positive, flats when negative. */
+export interface Key { fifths: number; minor: boolean }
+
+const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88], MINOR = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+const wrap = (f: number): number => (((f + 5) % 12) + 12) % 12 - 5;
+
+function match(have: number[], want: number[], tonic: number): number {
+  const mh = have.reduce((a, b) => a + b, 0) / 12, mw = want.reduce((a, b) => a + b, 0) / 12;
+  let ab = 0, aa = 0, bb = 0;
+  for (let i = 0; i < 12; i++) { const a = have[(tonic + i) % 12] - mh, b = want[i] - mw; ab += a * b; aa += a * a; bb += b * b; }
+  return aa ? ab / Math.sqrt(aa * bb) : 0;
+}
+
+/** Judges the key from how long each note sounds in total, and which bass note the music ends on. */
+export function findKey(notes: { pitch: number; start: number; end: number }[]): Key {
+  const have = new Array<number>(12).fill(0);
+  let last = 0;
+  for (const n of notes) { have[n.pitch % 12] += Math.min(1.5, Math.max(0.1, n.end - n.start)); last = Math.max(last, n.start); }
+  const close = notes.filter((n) => n.start > last - 0.15).map((n) => n.pitch), home = close.length ? Math.min(...close) % 12 : -1;
+  let best = { v: -Infinity, fifths: 0, minor: false };
+  for (let t = 0; t < 12; t++) for (const minor of [false, true]) {
+    const v = match(have, minor ? MINOR : MAJOR, t) + (t === home ? 0.08 : 0);
+    if (v > best.v) best = { v, minor, fifths: wrap(t * 7 - (minor ? 3 : 0)) };
+  }
+  return { fifths: best.fifths, minor: best.minor };
+}
+
+export interface Spelled { step: string; alter: number; octave: number }
+/** Names a key on the piano the way it would be written in this key: F sharp in G major, G flat in D flat major. */
+export function spell(pitch: number, key: Key): Spelled {
+  const low = key.fifths - (key.minor ? 3 : 4), f = low + ((((pitch * 7 - low) % 12) + 12) % 12), alter = Math.floor((f + 1) / 7);
+  return { step: 'FCGDAEB'[(((f + 1) % 7) + 7) % 7], alter, octave: Math.floor((pitch - alter) / 12) - 1 };
+}
+
+const NAMES = ['F♭', 'C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯', 'G♯', 'D♯', 'A♯'];
+export const keyName = (fifths: number): string => `${NAMES[fifths + 8]} major or ${NAMES[fifths + 11]} minor`;

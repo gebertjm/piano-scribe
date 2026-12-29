@@ -11,7 +11,7 @@ export interface Rhythm {
   beats: number[];
   beatsPerBar: number;
   firstDownbeat: number;
-  /** Where each note belongs, in ticks from the first beat. Same order as the notes given. */
+  /** Where each note belongs, in ticks from the first beat. Can be a fraction after halving the beat. Same order as the notes given. */
   position: number[];
   /** 0 to 1 for each beat: how well the playing around it fits the rhythm found. */
   confidence: number[];
@@ -118,9 +118,13 @@ function beatTimes(s: Strike[], p: Placement): number[] {
   return out;
 }
 
+/** Weights of the clues for where bars start, fitted on simulated performances. */
+export const BARS = { accent: 0.79, deep: 1.47, turn: 0.45, turn2: 1.56, bass: 0.46, long: 0.6, four: 0.12, two: -0.73, start: 0.17 };
+
 /** Chooses how many beats make a bar and where bars start, from bass notes, chord changes and weight. */
 export function findBars(s: Strike[], ticks: number[], notes: Note[], beatCount: number, only?: number): { beatsPerBar: number; firstDownbeat: number } {
-  const weight = new Float64Array(beatCount), chroma = Array.from({ length: beatCount }, () => new Float64Array(12)), bass = new Float64Array(beatCount).fill(NaN);
+  const weight = new Float64Array(beatCount), chroma = Array.from({ length: beatCount }, () => new Float64Array(12)), bass = new Float64Array(beatCount).fill(NaN), long = new Float64Array(beatCount);
+  const span = s.length > 1 ? (s[s.length - 1].time - s[0].time) / Math.max(1, beatCount - 1) : 1;
   s.forEach((x, i) => {
     const b = Math.floor(ticks[i] / TICKS);
     if (b >= beatCount) return;
@@ -128,16 +132,26 @@ export function findBars(s: Strike[], ticks: number[], notes: Note[], beatCount:
     if (ticks[i] % TICKS) return;
     weight[b] = Math.max(weight[b], x.accent);
     bass[b] = Math.min(...x.notes.map((k) => notes[k].pitch), Number.isNaN(bass[b]) ? 999 : bass[b]);
+    long[b] = Math.max(long[b], Math.min(1, Math.max(...x.notes.map((k) => notes[k].end - notes[k].start)) / span / 4));
   });
   const lows = [...bass].filter((v) => !Number.isNaN(v)).sort((a, b) => a - b), deep = lows[Math.floor(lows.length * 0.3)] ?? 0;
-  const score = Array.from({ length: beatCount }, (_, b) => {
-    let turn = 0;
-    if (b > 0) {
-      let dot = 0, na = 0, nb = 0;
-      for (let c = 0; c < 12; c++) { dot += chroma[b][c] * chroma[b - 1][c]; na += chroma[b][c] ** 2; nb += chroma[b - 1][c] ** 2; }
-      turn = na && nb ? 1 - dot / Math.sqrt(na * nb) : 0;
+  /** How different the harmony is on either side of a beat, comparing `n` beats each way. */
+  const turn = (b: number, n: number) => {
+    if (b < 1) return 0;
+    let dot = 0, na = 0, nb = 0;
+    for (let c = 0; c < 12; c++) {
+      let x = 0, y = 0;
+      for (let k = 0; k < n; k++) { x += chroma[b + k]?.[c] ?? 0; y += chroma[b - 1 - k]?.[c] ?? 0; }
+      dot += x * y; na += x * x; nb += y * y;
     }
-    return 1.2 * weight[b] + 0.35 * turn + (bass[b] <= deep ? 0.45 : 0);
+    return na && nb ? 1 - dot / Math.sqrt(na * nb) : 0;
+  };
+  let under = NaN;
+  const score = Array.from({ length: beatCount }, (_, b) => {
+    // A new low note, compared with the one before it.
+    const low = bass[b] <= deep + 7, fresh = low && bass[b] !== under ? 1 : 0;
+    if (low) under = bass[b];
+    return BARS.accent * weight[b] + BARS.turn * turn(b, 1) + BARS.turn2 * turn(b, 2) + (bass[b] <= deep ? BARS.deep : 0) + BARS.bass * fresh + BARS.long * long[b];
   });
   const mean = score.reduce((a, b) => a + b, 0) / beatCount, sd = Math.sqrt(score.reduce((a, b) => a + (b - mean) ** 2, 0) / beatCount) || 1;
   let best = { beatsPerBar: only ?? 4, firstDownbeat: 0, v: -Infinity };
@@ -146,7 +160,7 @@ export function findBars(s: Strike[], ticks: number[], notes: Note[], beatCount:
     for (let b = o; b < beatCount; b += m) { sum += score[b]; n++; }
     if (!n) continue;
     // How far bar starts stand out, judged against how often chance would do the same.
-    const v = ((sum / n - mean) / sd) * Math.sqrt((n * beatCount) / Math.max(1, beatCount - n)) + (m === 4 ? 0.6 : 0);
+    const v = ((sum / n - mean) / sd) * Math.sqrt((n * beatCount) / Math.max(1, beatCount - n)) + (m === 4 ? BARS.four : m === 2 ? BARS.two : 0) + (o === 0 ? BARS.start : 0);
     if (v > best.v) best = { beatsPerBar: m, firstDownbeat: o, v };
   }
   return { beatsPerBar: best.beatsPerBar, firstDownbeat: best.firstDownbeat };
@@ -227,5 +241,5 @@ export function retime(r: Rhythm, change: 'double' | 'halve' | 'shift' | { beats
   }
   const o = r.firstDownbeat % 2, beats = r.beats.filter((_, i) => i % 2 === o), confidence = r.confidence.filter((_, i) => i % 2 === o);
   if (o) { beats.unshift(2 * r.beats[0] - (r.beats[1] ?? r.beats[0] + 0.5)); confidence.unshift(r.confidence[0]); }
-  return { ...r, beats, confidence, position: r.position.map((p) => Math.round((p + (o ? TICKS : 0)) / 2)), firstDownbeat: ((r.firstDownbeat + o) / 2) % r.beatsPerBar };
+  return { ...r, beats, confidence, position: r.position.map((p) => (p + (o ? TICKS : 0)) / 2), firstDownbeat: ((r.firstDownbeat + o) / 2) % r.beatsPerBar };
 }

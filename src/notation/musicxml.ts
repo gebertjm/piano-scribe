@@ -1,0 +1,71 @@
+import { BEAT, type Bar, type Piece, type Score, type Voice } from './score';
+
+const TYPES: Record<number, [type: string, dots: number, flags: number]> = {
+  96: ['whole', 0, 0], 72: ['half', 1, 0], 48: ['half', 0, 0], 36: ['quarter', 1, 0], 24: ['quarter', 0, 0], 18: ['eighth', 1, 1], 12: ['eighth', 0, 1], 9: ['16th', 1, 2], 6: ['16th', 0, 2], 3: ['32nd', 0, 3],
+  16: ['quarter', 0, 0], 8: ['eighth', 0, 1], 4: ['16th', 0, 2],
+};
+const triplet = (d: number): boolean => d % 3 !== 0;
+const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`).replace(/[^\t\n\r\u0020-\uFFFD\u{10000}-\u{10FFFF}]/gu, '');
+const pitchXml = (h: { step: string; alter: number; octave: number }): string => `<pitch><step>${h.step}</step>${h.alter ? `<alter>${h.alter}</alter>` : ''}<octave>${h.octave}</octave></pitch>`;
+
+/** Runs of pieces that belong together, within one beat (or half a beat for sixteenth triplets). */
+function groups(pieces: Piece[], want: (p: Piece) => boolean, halves: boolean): number[][] {
+  const out: number[][] = [];
+  let key = -1;
+  pieces.forEach((p, i) => {
+    if (!want(p)) { key = -1; return; }
+    const beat = Math.floor(p.at / BEAT), split = halves && pieces.some((q) => q.length === 4 && Math.floor(q.at / BEAT) === beat) && pieces.some((q) => q.at === beat * BEAT + 12);
+    const k = beat * 2 + (split && p.at % BEAT >= 12 ? 1 : 0);
+    if (k === key) out[out.length - 1].push(i); else out.push([i]);
+    key = k;
+  });
+  return out;
+}
+
+function voiceXml(v: Voice, bar: Bar, two: boolean): string {
+  const { pieces } = v, tuplet = new Map<number, string>(), beams = new Map<number, string>();
+  for (const g of groups(pieces, (p) => triplet(p.length), true)) {
+    tuplet.set(g[0], '<tuplet type="start" number="1" bracket="yes"/>');
+    const end = g[g.length - 1];
+    tuplet.set(end, (end === g[0] ? tuplet.get(end)! : '') + '<tuplet type="stop" number="1"/>');
+  }
+  for (const g of groups(pieces, (p) => p.heads.length > 0 && TYPES[p.length][2] > 0, false)) {
+    if (g.length < 2) continue;
+    const flags = g.map((i) => TYPES[pieces[i].length][2]);
+    g.forEach((i, k) => {
+      let s = '';
+      for (let level = 1; level <= flags[k]; level++) {
+        const left = k > 0 && flags[k - 1] >= level, right = k + 1 < g.length && flags[k + 1] >= level;
+        s += `<beam number="${level}">${left && right ? 'continue' : right ? 'begin' : left ? 'end' : k + 1 < g.length ? 'forward hook' : 'backward hook'}</beam>`;
+      }
+      beams.set(i, s);
+    });
+  }
+  const voice = `<voice>${v.staff * 4 + v.voice + 1}</voice>`, staff = `<staff>${v.staff + 1}</staff>`, stem = two ? `<stem>${v.voice ? 'down' : 'up'}</stem>` : '';
+  return pieces.map((p, i) => {
+    if (!p.heads.length && p.length === bar.length) return `<note${p.hidden ? ' print-object="no"' : ''}><rest measure="yes"/><duration>${p.length}</duration>${voice}${staff}</note>`;
+    const [type, dots] = TYPES[p.length], mod = triplet(p.length) ? '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>' : '';
+    const look = `${voice}<type>${type}</type>${'<dot/>'.repeat(dots)}${mod}`, tup = tuplet.get(i) ?? '';
+    if (!p.heads.length) return `<note${p.hidden ? ' print-object="no"' : ''}><rest/><duration>${p.length}</duration>${look}${staff}${tup ? `<notations>${tup}</notations>` : ''}</note>`;
+    const grace = p.graces.map((g) => `<note><grace slash="yes"/>${pitchXml(g)}${voice}<type>eighth</type>${stem}${staff}</note>`).join('');
+    return grace + p.heads.map((h, k) => {
+      const tie = (h.tieFrom ? '<tie type="stop"/>' : '') + (h.tieTo ? '<tie type="start"/>' : ''), marks = tie.replace(/tie /g, 'tied ') + (k ? '' : tup);
+      return `<note>${k ? '<chord/>' : ''}${pitchXml(h)}<duration>${p.length}</duration>${tie}${look}${stem}${staff}${k ? '' : beams.get(i) ?? ''}${marks ? `<notations>${marks}</notations>` : ''}</note>`;
+    }).join('');
+  }).join('');
+}
+
+/** MusicXML, which MuseScore, Dorico, Sibelius and Finale can all open. */
+export function toMusicXml(s: Score, title: string): string {
+  const bars = s.bars.map((bar, i) => {
+    const head = i ? '' : `<attributes><divisions>${BEAT}</divisions><key><fifths>${s.key.fifths}</fifths><mode>${s.key.minor ? 'minor' : 'major'}</mode></key><time><beats>${s.beatsPerBar}</beats><beat-type>4</beat-type></time><staves>2</staves><clef number="1"><sign>G</sign><line>2</line></clef><clef number="2"><sign>F</sign><line>4</line></clef></attributes><direction placement="above"><direction-type><metronome parentheses="no"><beat-unit>quarter</beat-unit><per-minute>${s.bpm}</per-minute></metronome></direction-type><staff>1</staff><sound tempo="${s.bpm}"/></direction>`;
+    const body = bar.voices.map((v) => voiceXml(v, bar, bar.voices.filter((w) => w.staff === v.staff).length > 1)).join(`<backup><duration>${bar.length}</duration></backup>`);
+    return `<measure number="${bar.number}"${bar.pickup ? ' implicit="yes"' : ''}>${head}${body}${i === s.bars.length - 1 ? '<barline location="right"><bar-style>light-heavy</bar-style></barline>' : ''}</measure>`;
+  }).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0"><work><work-title>${esc(title)}</work-title></work><identification><encoding><software>Piano Scribe</software></encoding></identification><part-list><score-part id="P1"><part-name print-object="no">Piano</part-name></score-part></part-list><part id="P1">
+${bars}
+</part></score-partwise>
+`;
+}

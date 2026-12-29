@@ -65,7 +65,7 @@ export function drawBars(g: CanvasRenderingContext2D, r: Rhythm, v: Pick<RollVie
     const y = v.yOf(t), k = i - r.firstDownbeat, bar = ((k % r.beatsPerBar) + r.beatsPerBar) % r.beatsPerBar === 0;
     if (r.confidence[i] < 0.45) { g.fillStyle = 'rgba(179, 32, 46, 0.13)'; g.fillRect(0, v.yOf(next), v.width, y - v.yOf(next)); }
     g.fillStyle = bar ? '#7b7e84' : INK.line; g.fillRect(0, y - (bar ? 1 : 0), v.width, bar ? 1.5 : 1);
-    if (bar) { g.fillStyle = INK.text; g.fillText(String(Math.floor(k / r.beatsPerBar) + 1 + (r.firstDownbeat ? 1 : 0)), 8, y - 6); }
+    if (bar) { g.fillStyle = INK.text; if (k >= 0) g.fillText(String(k / r.beatsPerBar + 1), 8, y - 6); }
   });
   g.restore();
 }

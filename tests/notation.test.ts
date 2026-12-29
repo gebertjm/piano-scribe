@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'vitest';
+import { spell } from '../src/notation/key';
+import { toMusicXml } from '../src/notation/musicxml';
+import { BEAT, symbols, writeScore } from '../src/notation/score';
+import { LOOSE, performWithBeats } from '../src/sim/piece';
+import { repertoire } from '../src/sim/repertoire';
+import { findRhythm, retime, TICKS, type Rhythm } from '../src/timing/beats';
+
+const all = [61, 62, 63].flatMap((seed) => repertoire(seed).map((w, k) => ({ w, ...performWithBeats(w.notes, seed * 7 + k, LOOSE, w.bpm) })));
+const known = (p: (typeof all)[number]): Rhythm => ({ beats: p.beats, beatsPerBar: p.w.beatsPerBar, firstDownbeat: 0, position: p.notes.map((n) => Math.round(n.beat * TICKS)), confidence: p.beats.map(() => 1) });
+const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+
+test('gives notes to the hand that played them', () => {
+  expect(mean(all.map((p) => { const { hands } = writeScore({ notes: p.notes, pedals: [] }, known(p)); return hands.filter((h, i) => h === p.notes[i].hand).length / hands.length; }))).toBeGreaterThan(0.95);
+});
+test('finds the key signature', () => {
+  expect(mean(all.map((p) => Number(writeScore({ notes: p.notes, pedals: [] }, known(p)).key.fifths === p.w.fifths)))).toBeGreaterThan(0.85);
+});
+test('spells notes to suit the key', () => {
+  const name = (p: number, fifths: number, minor = false) => { const s = spell(p, { fifths, minor }); return s.step + (['bb', 'b', '', '#', '##'][s.alter + 2]) + s.octave; };
+  expect([name(66, 1), name(66, -5), name(61, 2), name(68, 0, true), name(70, -1), name(60, 7), name(71, -6), name(60, 0)]).toEqual(['F#4', 'Gb4', 'C#4', 'G#4', 'Bb4', 'B#3', 'Cb5', 'C4']);
+});
+
+describe('every bar', () => {
+  const sound = (p: (typeof all)[number], r: Rhythm) => {
+    const s = writeScore({ notes: p.notes, pedals: [] }, r);
+    let started = 0;
+    for (const b of s.bars) for (const v of b.voices) {
+      let at = 0;
+      for (const x of v.pieces) { expect(x.at).toBe(at); expect(x.length).toBeGreaterThan(0); at += x.length; started += x.heads.filter((h) => !h.tieFrom).length + x.graces.length; }
+      expect(at).toBe(b.length);
+    }
+    // Ties always join two halves.
+    const xml = toMusicXml(s, 'a & b');
+    expect(xml.split('<tie type="start"/>').length).toBe(xml.split('<tie type="stop"/>').length);
+    expect(xml).not.toMatch(/undefined|NaN/);
+    expect(started).toBeGreaterThan(p.notes.length * 0.97);
+  };
+  test('adds up, and keeps the notes, with the rhythm found', () => { for (const p of all) sound(p, findRhythm(p.notes)!); });
+  test('adds up after every correction', () => {
+    for (const p of all.slice(0, 7)) for (const c of ['halve', 'double', 'shift', { beatsPerBar: 2 }, { beatsPerBar: 3 }] as const) { const r = retime(findRhythm(p.notes)!, c); sound(p, r); sound(p, retime(r, 'halve')); }
+  });
+});
+test('lengths always split into symbols that exist', () => {
+  for (const unit of [3, 4]) for (let at = 0; at < 96; at += unit) for (let n = unit; at + n <= 96; n += unit) for (const rest of [false, true]) {
+    if (unit === 3 || (at % BEAT) % 8 === 0) for (const d of symbols(at, n, rest)) expect([96, 72, 48, 36, 24, 18, 12, 9, 6, 3, 16, 8, 4]).toContain(d);
+    expect(symbols(at, n, rest).reduce((a, b) => a + b, 0)).toBe(n);
+  }
+});
+test('notes held by the pedal are not written as held', () => {
+  const notes = Array.from({ length: 16 }, (_, i) => ({ start: 0.5 + i * 0.3, end: 0.5 + (Math.floor(i / 8) + 1) * 2.4, pitch: 48 + [0, 4, 7, 12, 16, 12, 7, 4][i % 8], velocity: 60 }));
+  const r: Rhythm = { beats: Array.from({ length: 10 }, (_, i) => 0.5 + i * 0.6), beatsPerBar: 4, firstDownbeat: 0, position: notes.map((_, i) => i * 6), confidence: [] };
+  const s = writeScore({ notes, pedals: [0, 1].map((k) => ({ start: 0.55 + k * 2.4, end: 2.9 + k * 2.4, kind: 'sustain' as const })) }, r);
+  expect(s.bars.every((b) => b.voices.every((v) => v.voice === 0))).toBe(true);
+});

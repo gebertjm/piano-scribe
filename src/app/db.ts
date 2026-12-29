@@ -16,6 +16,8 @@ export interface Take {
   result?: Transcription;
   /** Beats and bars, once worked out or corrected by the player. */
   rhythm?: Rhythm;
+  /** Key signature chosen by the player, as sharps (positive) or flats (negative). */
+  fifths?: number;
   /** For simulated takes: the notes that were really played. */
   truth?: Note[];
 }

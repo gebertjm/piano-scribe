@@ -42,7 +42,7 @@ export function toBarMidi({ notes, pedals }: Transcription, r: Rhythm, title: st
   const ev: { t: number; order: number; bytes: number[] }[] = [];
   const tick = (grid: number) => Math.round((grid + lead * GRID) * unit);
   notes.forEach((n, i) => {
-    const on = r.position[i], g = on % 3 ? 4 : 3, end = Math.max(on + g, on + Math.round((beatAt(n.end) * GRID - on) / g) * g);
+    const on = r.position[i], g = on % 1 ? 1.5 : on % 3 ? 4 : 3, end = Math.max(on + g, on + Math.round((beatAt(n.end) * GRID - on) / g) * g);
     ev.push({ t: tick(on), order: 3, bytes: [0x90, n.pitch, Math.min(127, Math.max(1, n.velocity))] }, { t: tick(end) - 1, order: 1, bytes: [0x80, n.pitch, 0] });
   });
   for (const p of pedals) if (p.kind === 'sustain') ev.push({ t: tick(beatAt(p.start) * GRID), order: 2, bytes: [0xb0, 64, 127] }, { t: tick(beatAt(p.end) * GRID), order: 2, bytes: [0xb0, 64, 0] });
