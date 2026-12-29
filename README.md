@@ -13,7 +13,7 @@ An installable web app that listens to an acoustic piano through a phone's micro
 ## Not built yet
 Rhythm, bars and sheet music. The MIDI export keeps the timing exactly as played.
 
-## Run and deploy
+## Run
 ```
 npm install
 npm run dev        # http://localhost:5173 (the microphone works on localhost or https only)
@@ -21,7 +21,18 @@ npm run build      # output in dist/
 npm test           # includes a note-for-note check against the original Python model
 npm run bench      # accuracy on simulated phone recordings; see bench/bench.ts for options
 ```
-Host `dist/` on Cloudflare Pages. `public/_headers` sets the two headers browsers require for multi-threaded WebAssembly; a host that cannot set headers (such as GitHub Pages) still works, but on a single thread. Every file is under Cloudflare's 25 MiB limit.
+
+## Deploy (Cloudflare, free)
+A Worker with static assets, set up by `wrangler.jsonc`. In Cloudflare: Workers & Pages → Create → import this repository, with
+
+| Setting | Value |
+| --- | --- |
+| Project name | `piano-scribe` (must match `wrangler.jsonc`) |
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy` |
+| Production branch | `main` |
+
+`public/_headers` sets the two headers browsers require for multi-threaded WebAssembly. A host that cannot set headers (such as GitHub Pages) still works, but on a single thread. Every file is under Cloudflare's 25 MiB limit.
 
 ## Layout
 - `src/engine` transcription, free of browser code: audio features, note decoding, segment joining
