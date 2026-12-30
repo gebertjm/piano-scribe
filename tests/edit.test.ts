@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { addNote, changeLength, lengthName, moveHand, moveNote, movePitch, placeName, neighbour, removeNote, type Edited } from '../src/app/notes';
+import { addNote, barAt, changeLength, lengthName, moveHand, moveNote, movePitch, moveRest, placeName, neighbour, removeNote, restTo, type Edited } from '../src/app/notes';
 import { toMusicXml } from '../src/notation/musicxml';
 import { writeScore, written } from '../src/notation/score';
 import { LOOSE, performWithBeats } from '../src/sim/piece';
@@ -138,5 +138,71 @@ describe('moving', () => {
     }
     for (const c of ['double', 'halve'] as const) sound({ notes: e.notes, rhythm: retime(e.rhythm, c) });
     for (const m of [{ beatsPerBar: 2, compound: true }, { beatsPerBar: 3 }]) sound({ notes: e.notes, rhythm: setMeter(e.rhythm, e.notes, m) });
+  });
+});
+
+describe('moving everything from a note on', () => {
+  const page = (e: Edited) => writeScore({ notes: e.notes, pedals: [] }, e.rhythm);
+  const sound = (e: Edited, moved = true) => {
+    const s = page(e);
+    for (const b of s.bars) for (const v of b.voices) expect(v.pieces.reduce((a, p) => a + p.length, 0)).toBe(b.length);
+    expect(toMusicXml(s, 'x')).not.toMatch(/undefined|NaN/);
+    expect(e.rhythm.beats.every((t, i, a) => Number.isFinite(t) && (!i || t > a[i - 1]))).toBe(true);
+    expect(e.rhythm.confidence.length).toBe(e.rhythm.beats.length);
+    if (moved) expect((e.rhythm.beats.length - 1) * 12).toBeGreaterThanOrEqual(Math.max(...e.rhythm.position));
+    return s;
+  };
+  const step = (e: Edited, i: number, by: 1 | -1, bar = false) => moveRest(e.notes, e.rhythm, i, restTo(e.rhythm, i, by, bar));
+  const songs = [...repertoire(74), ...compoundPieces(74)].map((w, k) => { const { notes } = performWithBeats(w.notes, k, LOOSE, w.bpm); return { notes, rhythm: findRhythm(notes)! }; });
+
+  test('shifts what follows by the same amount, leaves what came before, and keeps the playing', () => {
+    let moves = 0;
+    for (const w of songs) for (let i = 3; i < w.notes.length; i += 13) for (const by of [1, -1] as const) for (const bar of [false, true]) {
+      const e = step(w, i, by, bar), from = w.rhythm.position[i];
+      if (!e) continue;
+      moves++;
+      sound(e);
+      const shift = e.rhythm.position[i] - from;
+      expect(shift * by).toBeGreaterThan(0);
+      e.rhythm.position.forEach((p, k) => expect(p - w.rhythm.position[k]).toBeCloseTo(w.rhythm.position[k] >= from ? shift : 0));
+      expect(e.notes).toBe(w.notes);
+      // The beats still fall where the notes sound.
+      for (const k of [i, w.notes.length - 1]) if (e.rhythm.position[k] % 12 === 0) expect(Math.abs(e.rhythm.beats[e.rhythm.position[k] / 12] - w.notes[k].start)).toBeLessThan(0.12);
+      if (bar) expect(e.rhythm.position[i] / 12 % 1).toBe(0);
+    }
+    expect(moves).toBeGreaterThan(300);
+  });
+  test('a bar line is one press away, and the bar is the one it says', () => {
+    const w = songs[0], i = 20, at = restTo(w.rhythm, i, 1, true), e = moveRest(w.notes, w.rhythm, i, at)!, s = sound(e);
+    const bar = s.bars.find((b) => b.voices.some((v) => v.pieces[0].heads.some((h) => h.note === i && !h.tieFrom)))!;
+    expect(bar.number).toBe(barAt(w.rhythm, at));
+    expect(placeName(e.rhythm, s, i)).toBe('Beat 1');
+  });
+  test('there and back again, many times over, does not wear the beats down', () => {
+    const w = songs[1], i = 15;
+    let e: Edited = w;
+    for (let k = 0; k < 20; k++) e = step(e, i, 1)!;
+    for (let k = 0; k < 20; k++) e = step(e, i, -1)!;
+    expect(e.rhythm.position).toEqual(w.rhythm.position);
+    expect(e.rhythm.beats.length).toBe(w.rhythm.beats.length);
+    expect(Math.max(...e.rhythm.beats.map((t, k) => Math.abs(t - w.rhythm.beats[k])))).toBeLessThan(0.1);
+  });
+  test('does not pass the note before, and keeps lengths that were chosen', () => {
+    const n: Note[] = [0, 1, 2, 3, 4, 5].map((k) => ({ start: 0.5 + k * 0.5, end: 0.95 + k * 0.5, pitch: 60 + k, velocity: 70 })), r: Rhythm = { beats: n.map((x) => x.start).concat(3.5), beatsPerBar: 4, firstDownbeat: 0, position: n.map((_, k) => k * 12), confidence: n.map(() => 1).concat(1) };
+    expect(moveRest(n, r, 3, 24)).toBeUndefined();
+    expect(moveRest(n, r, 0, -3)).toBeUndefined();
+    const short = changeLength(n, [], r, writeScore({ notes: n, pedals: [] }, r), 4, -1)!, length = written(page(short), 4)!.length;
+    for (const to of [27, 30, 39, 42, 48]) expect(written(sound(moveRest(short.notes, short.rhythm, 3, to)!), 4)).toMatchObject({ at: (to + 12) * 2, length });
+  });
+  test('hundreds of moves mixed with other fixes still give sound bars', () => {
+    const r = new Random(31);
+    let e: Edited = { notes, rhythm };
+    for (let k = 0; k < 200; k++) {
+      const i = Math.floor(r.next() * e.notes.length), s = page(e), x = r.next(), way = r.pick([1, -1] as const);
+      e = (x < 0.6 ? step(e, i, way, r.next() < 0.3) : x < 0.75 ? moveNote(e.notes, [], e.rhythm, s, i, way) : x < 0.9 ? changeLength(e.notes, [], e.rhythm, s, i, way) : addNote(e.notes, e.rhythm, i)) ?? e;
+      sound(e);
+    }
+    for (const c of ['double', 'halve'] as const) { const h = { notes: e.notes, rhythm: retime(e.rhythm, c) }; sound(h, false); for (const i of [10, 40]) sound(step(h, i, 1)!); }
+    for (const m of [{ beatsPerBar: 2, compound: true }, { beatsPerBar: 3 }]) sound({ notes: e.notes, rhythm: setMeter(e.rhythm, e.notes, m) }, false);
   });
 });

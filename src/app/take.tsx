@@ -148,7 +148,7 @@ export function TakeScreen({ id }: { id: string }) {
   const hear = (pitch: number) => { player.current ??= new Player(); void player.current.strike(pitch).catch(() => {}); };
   const pick = (i: number) => { const n = result!.notes[i]; if (playing) pause(); setPicked(i); seek(n.start); hear(n.pitch); };
   const edit = (e: Edited) => {
-    if (e.notes === result!.notes) return;
+    if (e.notes === result!.notes && e.rhythm === take!.rhythm) return;
     if (playing) pause();
     change({ result: { ...result!, notes: e.notes }, rhythm: e.rhythm }); setPicked(e.picked);
     if (e.picked !== undefined) hear(e.notes[e.picked].pitch);

@@ -13,4 +13,4 @@
 - In thick chords about one note in ten is still missed or added after listening closely, mostly low notes: which of two beats a bass note belongs to, under the pedal.
 - A finger slip just before a chord pushes the chord off its beat. Deleting the slip and pressing Beat, Auto fixes it.
 - Test on an acoustic piano. One digital piano has been tried, recorded on a phone.
-- Fast arpeggios are written in even notes, but the bar line can miss the start of a chord when the player lingers between them. A "move everything from here" step would let the player set it.
+- Fast arpeggios are written in even notes, but the bar line can miss the start of a chord when the player lingers between them. "From here", under Fix, Notes, puts it right by hand.

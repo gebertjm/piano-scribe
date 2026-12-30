@@ -1,4 +1,4 @@
-import { useMemo } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import type { Note, Pedal } from '../engine/types';
 import { BEAT, places, tickAt, timeAt, writeScore, written, type Score } from '../notation/score';
 import { TICKS, type Rhythm } from '../timing/beats';
@@ -73,12 +73,58 @@ export function moveNote(notes: Note[], pedals: Pedal[], rhythm: Rhythm, score: 
   return undefined;
 }
 
+/** The finest place a passage moves by: a sixteenth, or a triplet eighth where the notes from here on are mostly those. */
+function gridFrom(rhythm: Rhythm, from: number): number {
+  if (rhythm.compound) return 2;
+  const off = rhythm.position.filter((p) => p >= from && p % TICKS);
+  return off.filter((p) => p % 4 === 0).length > off.length / 2 ? 4 : 3;
+}
+
+/**
+ * Moves a note and everything after it, so that the note falls at `to`, in ticks. What was played stays as
+ * it was: only the beats are counted anew. Returns nothing if the note would not come after the one before it.
+ */
+export function moveRest(notes: Note[], rhythm: Rhythm, i: number, to: number): Edited | undefined {
+  const from = rhythm.position[i], by = to - from, earlier = rhythm.position.filter((p) => p < from), before = earlier.length ? Math.max(...earlier) : undefined;
+  if (!by || to < (before === undefined ? 0 : before + gridFrom(rhythm, from))) return undefined;
+  const position = rhythm.position.map((p) => (p >= from ? p + by : p)), old = rhythm.beats, last = old.length - 1;
+  // Where the beats fall is read off the notes that moved, with the note before them as it was.
+  const struck = new Map<number, number[]>();
+  notes.forEach((n, k) => { if (position[k] >= to) struck.set(position[k], [...(struck.get(position[k]) ?? []), n.start]); });
+  const marks: [number, number][] = before === undefined ? [] : [[before, timeAt(rhythm, (before * BEAT) / TICKS)]];
+  for (const [p, times] of [...struck].sort((a, b) => a[0] - b[0])) { const t = times.sort((a, b) => a - b)[times.length >> 1]; if (!marks.length || t > marks[marks.length - 1][1] + 0.005) marks.push([p, t]); }
+  const [head, tail] = [marks[0], marks[marks.length - 1]];
+  const time = (p: number): number => {
+    if (p <= head[0]) return head[1] - ((head[0] - p) / TICKS) * (old[1] - old[0]);
+    if (p >= tail[0]) return tail[1] + ((p - tail[0]) / TICKS) * (old[last] - old[last - 1]);
+    const k = marks.findIndex((m) => m[0] > p), [a, b] = [marks[k - 1], marks[k]];
+    return a[1] + ((b[1] - a[1]) * (p - a[0])) / (b[0] - a[0]);
+  };
+  const reach = (ps: number[]) => Math.ceil(Math.max(...ps) / TICKS), count = Math.max(1, reach(position) + Math.max(0, last - reach(rhythm.position))) + 1, beats: number[] = [], confidence: number[] = [];
+  for (let b = 0; b < count; b++) {
+    const p = b * TICKS, was = b - by / TICKS, t = before !== undefined && p <= before ? old[b] : p >= to && Number.isInteger(was) && was <= last ? old[was] : time(p);
+    beats.push(b ? Math.max(t, beats[b - 1] + 0.01) : t);
+    confidence.push(rhythm.confidence[Math.min(last, Math.max(0, p >= to ? Math.round(was) : b))] ?? 1);
+  }
+  const next: Rhythm = { ...rhythm, beats, confidence, position };
+  // Lengths the player chose stay as they are written.
+  const chosen = notes.some((n) => n.fixedEnd) ? notes.map((n, k) => (n.fixedEnd ? { ...n, end: Math.max(n.start + 0.05, timeAt(next, tickAt(rhythm, n.end) + (rhythm.position[k] >= from ? (by * BEAT) / TICKS : 0))) } : n)) : notes;
+  return { notes: chosen, rhythm: next, picked: i };
+}
+/** The next place earlier or later that everything from a note on can move to, by a small step or to a bar line. */
+export function restTo(rhythm: Rhythm, i: number, by: 1 | -1, bar = false): number {
+  const from = rhythm.position[i], size = bar ? rhythm.beatsPerBar * TICKS : gridFrom(rhythm, from), lead = bar ? rhythm.firstDownbeat * TICKS : 0, x = (from - lead) / size;
+  return lead + (by > 0 ? Math.floor(x + 1e-6) + 1 : Math.ceil(x - 1e-6) - 1) * size;
+}
+
 const PARTS: Record<number, string> = { 0: '', 0.25: '¼', 0.33: '⅓', 0.5: '½', 0.67: '⅔', 0.75: '¾' };
 /** Where in its bar a note starts, counted the way musicians count: 1 to 3 in 3/4, 1 to 6 in 6/8. */
 export function placeName(rhythm: Rhythm, score: Score, i: number): string {
   const per = rhythm.beatsPerBar * TICKS, x = (((placeOf(rhythm, score, i) - rhythm.firstDownbeat * TICKS) % per) + per) % per, count = x / (rhythm.compound ? 4 : TICKS), whole = Math.floor(count + 1e-6);
   return `Beat ${whole + 1}${PARTS[Number((count - whole).toFixed(2))] ?? '+'}`;
 }
+/** The bar a place is in, numbered as on the page. */
+export const barAt = (rhythm: Rhythm, at: number): number => Math.floor((at / TICKS - rhythm.firstDownbeat) / rhythm.beatsPerBar + 1e-6) + 1;
 
 /** Steps through the notes in reading order. */
 export function neighbour(notes: Note[], rhythm: Rhythm, i: number | undefined, by: 1 | -1): number {
@@ -90,6 +136,22 @@ export function NoteTools({ notes, pedals, rhythm, score, picked, hand, name, on
   const none = picked === undefined, i = picked ?? 0, now = none ? undefined : written(score, i);
   const longer = useMemo(() => (now ? changeLength(notes, pedals, rhythm, score, i, 1) : undefined), [notes, score, picked]), shorter = useMemo(() => (now ? changeLength(notes, pedals, rhythm, score, i, -1) : undefined), [notes, score, picked]);
   const move = (by: 1 | -1) => { const e = moveNote(notes, pedals, rhythm, score, i, by); if (e) onEdit(e); };
+  const [rest, setRest] = useState(false);
+  if (rest && !none) {
+    const to = (by: 1 | -1, bar?: boolean) => { const at = restTo(rhythm, i, by, bar), e = moveRest(notes, rhythm, i, at); return { at, e, go: () => { if (e) onEdit(e); } }; };
+    const [less, more, lineBefore, lineAfter] = [to(-1), to(1), to(-1, true), to(1, true)], bar = (at: number) => { const b = barAt(rhythm, at); return b < 1 ? 'the pickup' : `bar ${b}`; }, here = `${bar(placeOf(rhythm, score, i))}, ${placeName(rhythm, score, i).toLowerCase()}`;
+    return (
+      <>
+        <p class="small rest">Move everything from {name} on</p>
+        <Step label={here[0].toUpperCase() + here.slice(1)} less="All earlier" more="All later" noLess={!less.e} noMore={!more.e} onLess={less.go} onMore={more.go} />
+        <div class="row tight">
+          <button class="btn" disabled={!lineBefore.e} onClick={lineBefore.go}>{lineBefore.e ? `Start of ${bar(lineBefore.at)}` : 'Bar line before'}</button>
+          <button class="btn" disabled={!lineAfter.e} onClick={lineAfter.go}>Start of {bar(lineAfter.at)}</button>
+        </div>
+        <button class="btn" onClick={() => setRest(false)}>Back to one note</button>
+      </>
+    );
+  }
   return (
     <>
       <Step label={none ? 'Touch a note in the music' : `${name}, ${hand ? 'left' : 'right'}, ${now ? lengthName(now.length, score.compound) : 'ornament'}`} less="Previous note" more="Next note" onLess={() => onPick(neighbour(notes, rhythm, picked, -1))} onMore={() => onPick(neighbour(notes, rhythm, picked, 1))} />
@@ -105,6 +167,7 @@ export function NoteTools({ notes, pedals, rhythm, score, picked, hand, name, on
         <button class="btn" aria-label={hand ? 'Move to the right hand' : 'Move to the left hand'} disabled={none} onClick={() => onEdit(moveHand(notes, rhythm, i, hand ? 0 : 1))}>{hand ? 'To right' : 'To left'}</button>
         <button class="btn" aria-label="Add a note above" disabled={none} onClick={() => onEdit(addNote(notes, rhythm, i))}>Add</button>
         <button class="btn" disabled={none || notes.length < 5} onClick={() => onEdit(removeNote(notes, rhythm, i))}>Delete</button>
+        <button class="btn from" aria-label="Move everything from here" disabled={none} onClick={() => setRest(true)}>From here</button>
       </div>
     </>
   );
