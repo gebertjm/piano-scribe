@@ -1,10 +1,12 @@
 /// <reference lib="webworker" />
 import { estimateTuning } from '../calibration/pitch';
+import { Checker } from '../engine/checker';
+import weights from '../engine/checker.bin?url';
 import { Frontend } from '../engine/frontend';
 import { wrapSessions } from '../engine/networks';
 import { agree, LISTENS, restore } from '../engine/listens';
 import { Transcriber } from '../engine/transcriber';
-import { RATE, type AudioSource, type Networks, type Transcription } from '../engine/types';
+import { RATE, type AudioSource, type Networks, type Note, type Pedal, type Strike } from '../engine/types';
 import type { FromEngine, ToEngine } from './protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -25,8 +27,9 @@ class LiveAudio implements AudioSource {
   }
 }
 
-interface Job { id: string; audio: LiveAudio; ended: boolean; tuning?: number; estimated: boolean; transcriber?: Transcriber; /** How often to listen, and what was heard so far. */ times: number; heard: Transcription[] }
-let engine: { frontend: Frontend; nets: Networks } | undefined;
+interface Job { id: string; audio: LiveAudio; ended: boolean; tuning?: number; estimated: boolean; transcriber?: Transcriber; /** How often to listen, and what was heard so far. */ times: number; heard: Strike[][]; first?: Heard }
+interface Heard { notes: Note[]; pedals: Pedal[] }
+let engine: { frontend: Frontend; nets: Networks; checker: Checker } | undefined;
 let job: Job | undefined, running = false;
 
 async function fetchModel(names: string[]): Promise<ArrayBuffer[]> {
@@ -69,9 +72,10 @@ async function load(gpu: boolean, threads: number): Promise<void> {
   ort.env.wasm.wasmPaths = `${root}ort/`;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? threads : 1;
   const [front, net, score, attr] = await fetchModel(['frontend.bin', gpu ? 'net.onnx' : 'net.int8.onnx', 'score.onnx', 'attr.onnx']);
+  const checker = new Checker(await (await fetch(weights)).arrayBuffer());
   const providers = gpu ? ['webgpu'] : ['wasm'];
   const open = (b: ArrayBuffer, p = providers) => ort.InferenceSession.create(b, { executionProviders: p });
-  engine = { frontend: new Frontend(front), nets: wrapSessions(ort, { net: await open(net), score: await open(score), attr: await open(attr, ['wasm']) }) };
+  engine = { checker, frontend: new Frontend(front), nets: wrapSessions(ort, { net: await open(net), score: await open(score), attr: await open(attr, ['wasm']) }) };
   send({ type: 'ready', threads: ort.env.wasm.numThreads ?? 1, gpu });
 }
 
@@ -89,14 +93,16 @@ async function pump(): Promise<void> {
           j.tuning = e.confidence > 0.25 ? e.cents : 0;
           j.estimated = true;
         }
-        j.transcriber = new Transcriber(engine.frontend, engine.nets, { tuningCents: j.tuning + LISTENS[j.heard.length] });
+        j.transcriber = new Transcriber(engine.frontend, engine.nets, { tuningCents: j.tuning + LISTENS[j.heard.length], checker: engine.checker });
       }
       const t = j.transcriber, finished = j.ended && t.done(j.audio.length), secs = j.audio.length / RATE;
       const report = (segmentMs: number) => {
-        const last = j.ended && t.done(j.audio.length), now = restore(t.result(), LISTENS[j.heard.length]), before = j.heard.length;
-        if (last) j.heard.push(now);
+        const last = j.ended && t.done(j.audio.length), before = j.heard.length;
+        // The first listen is shown until all are done, and the pedals are always its own.
+        if (!before) { const r = t.result(); j.first = { notes: r.notes.map(({ start, end, pitch, velocity }) => ({ start, end, pitch, velocity })), pedals: r.pedals }; }
+        if (last) j.heard.push(restore(t.strikes(), LISTENS[before]));
         const final = last && j.heard.length === j.times;
-        send({ type: 'progress', id: j.id, processed: final ? secs : (before * secs + Math.min(last ? secs : t.processedSeconds, secs)) / j.times, result: final && j.times > 1 ? agree(j.heard) : j.heard[0] ?? now, tuning: j.tuning!, estimated: j.estimated, segmentMs, stepSeconds: t.options.stepSeconds, timings: { ...t.timings }, final });
+        send({ type: 'progress', id: j.id, processed: final ? secs : (before * secs + Math.min(last ? secs : t.processedSeconds, secs)) / j.times, result: final && j.times > 1 ? { notes: agree(j.heard), pedals: j.first!.pedals } : j.first!, tuning: j.tuning!, estimated: j.estimated, segmentMs, stepSeconds: t.options.stepSeconds, timings: { ...t.timings }, final });
         if (final) job = undefined; else if (last) j.transcriber = undefined;
       };
       if (!finished) {

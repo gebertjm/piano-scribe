@@ -53,6 +53,18 @@ describe('corrections', () => {
 });
 test('very short takes have no rhythm rather than a wrong one', () => expect(findRhythm([{ start: 0, end: 1, pitch: 60, velocity: 60 }])).toBeUndefined());
 
+// Chord, melody note held for two beats, again and again: the wait is part of the music, not a hesitation.
+test('long notes that come round in every bar are not taken for pauses', () => {
+  const held = Array.from({ length: 12 }, (_, seed) => {
+    const notes: { beat: number; beats: number; pitch: number; velocity: number }[] = [], root = (b: number) => [29, 31, 33, 31][b % 4];
+    for (let b = 0; b < 8; b++) { for (const k of [0, 7, 12, 16, 23]) notes.push({ beat: b * 3, beats: 3, pitch: root(b) + k, velocity: 70 }); notes.push({ beat: b * 3 + 1, beats: 2, pitch: 64, velocity: 70 }); }
+    for (let b = 0; b < 24; b++) { for (const k of [7, 12, 19, 24]) notes.push({ beat: 24 + b, beats: 1, pitch: root(Math.floor(b / 6)) + k, velocity: 70 }); notes.push({ beat: 24.5 + b, beats: 1, pitch: root(Math.floor(b / 6)), velocity: 70 }); }
+    return performWithBeats(notes, seed, LOOSE, 62);
+  });
+  const read = held.map((p) => { const r = findRhythm(p.notes)!, at = [...new Set(p.notes.map((n, i) => (n.beat < 24 ? r.position[i] / 12 : -1)))].filter((x) => x >= 0).sort((a, b) => a - b); return at.slice(1).filter((x, i) => Math.abs(x - at[i] - (i % 2 ? 2 : 1)) < 0.01).length / (at.length - 1); });
+  expect(mean(read)).toBeGreaterThan(0.9);
+});
+
 describe('6/8', () => {
   const play = (w: ReturnType<typeof repertoire>[number], seed: number) => ({ w, ...performWithBeats(w.notes, seed, LOOSE, w.bpm) });
   const six = [51, 52, 53].flatMap((s) => compoundPieces(s).map((w, k) => play(w, s * 7 + k)));

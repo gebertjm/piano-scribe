@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import * as ort from 'onnxruntime-node';
+import { Checker } from '../src/engine/checker';
 import { Frontend } from '../src/engine/frontend';
 import { wrapSessions } from '../src/engine/networks';
 
@@ -10,7 +11,8 @@ export async function loadEngine(threads = 4, net = 'net.int8.onnx') {
   const f = read('frontend.bin');
   const open = (n: string) => ort.InferenceSession.create(read(n), { intraOpNumThreads: threads });
   const [n, s, a] = await Promise.all([open(net), open('score.onnx'), open('attr.onnx')]);
-  return { frontend: new Frontend(f.buffer as ArrayBuffer), nets: wrapSessions(ort as never, { net: n, score: s, attr: a } as never) };
+  const w = readFileSync(new URL('../src/engine/checker.bin', import.meta.url));
+  return { checker: new Checker(new Uint8Array(w).buffer), frontend: new Frontend(f.buffer as ArrayBuffer), nets: wrapSessions(ort as never, { net: n, score: s, attr: a } as never) };
 }
 
 export function readWav(path: string): Int16Array {

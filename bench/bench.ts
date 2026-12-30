@@ -1,6 +1,7 @@
 /**
  * Scores the transcriber on simulated phone recordings.
  *   npm run bench                       quick check of the main conditions
+ *   npm run bench -- --unchecked        the same without the second look at every note
  *   npm run bench -- --step 8,12 --bias 0,2 --cond uneven10 --pieces 3
  */
 import { MemorySource } from '../src/engine/resample';
@@ -34,7 +35,7 @@ for (const name of names) {
     for (const [i, clip] of clips.entries()) {
       let call = 0;
       const nets = { ...engine.nets, net: async (x: Float32Array) => (cache[i][call++] ??= await engine.nets.net(x)) };
-      sum = add(sum, compare(clip.notes, (await transcribe(engine.frontend, nets, clip.audio, { stepSeconds, bias, tuningCents: c.offset })).notes));
+      sum = add(sum, compare(clip.notes, (await transcribe(engine.frontend, nets, clip.audio, { stepSeconds, bias, tuningCents: c.offset, checker: process.argv.includes('--unchecked') ? undefined : engine.checker })).notes));
       secs += clip.audio.length / 44100;
     }
     t = (performance.now() - t) / 1000;

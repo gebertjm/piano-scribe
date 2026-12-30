@@ -18,6 +18,9 @@ export interface Pedal { start: number; end: number; kind: 'sustain' | 'soft' }
 
 export interface Transcription { notes: Note[]; pedals: Pedal[] }
 
+/** A strike and how sure the checker is of it, from 0 to 1. */
+export interface Strike extends Note { belief: number }
+
 /** Random access to mono audio at RATE. Reads outside the recording return silence. */
 export interface AudioSource {
   readonly length: number;

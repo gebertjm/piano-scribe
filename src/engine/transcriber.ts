@@ -1,7 +1,8 @@
+import type { Checker } from './checker';
 import { continuousBernoulliMean, decodeIntervals } from './decode';
 import type { Frontend } from './frontend';
 import { RetunedSource, ratioForCents } from './resample';
-import { RATE, type AudioSource, type Networks, type Note, type Pedal, type Transcription } from './types';
+import { RATE, type AudioSource, type Networks, type Note, type Pedal, type Strike, type Transcription } from './types';
 
 /** Model output slots: soft-pedal and sustain-pedal tracks first, then the 88 keys. */
 const TRACKS = [-64, -67, ...Array.from({ length: 88 }, (_, i) => 21 + i)];
@@ -14,12 +15,19 @@ export interface TranscribeOptions {
   tuningCents: number;
   /** Raises (above 0) or lowers how readily faint notes are accepted. */
   bias: number;
+  /** Looks at every note once more before it is written. */
+  checker?: Checker;
 }
+/** Strikes of one key closer than this, in seconds, are one. */
+export const SAME = 0.07;
+/** With a checker the network may propose more, as wrong ones are taken out afterwards. */
+const PROPOSE = 5;
 /** Fainter than any key a player can sound. The network gives such a loudness only to notes that were not played. */
 export const FAINTEST = 12;
 export const DEFAULTS: TranscribeOptions = { stepSeconds: 14, tuningCents: 0, bias: 2 };
 
-interface Event extends Note { hasOnset: boolean; hasOffset: boolean }
+/** `belief` is how sure the checker is that the key was struck. */
+interface Event extends Note { belief?: number; hasOnset: boolean; hasOffset: boolean }
 
 export interface Timings { frontend: number; net: number; score: number; attr: number }
 
@@ -33,7 +41,11 @@ export class Transcriber {
   private readonly segment = SEGMENT_SECONDS * RATE;
   private startAt: number[];
   private readonly events = new Map<number, Event[]>();
+  /** Strikes the checker did not believe. */
+  private readonly doubts: Event[] = [];
   private index = 0;
+  /** Seconds of sound there were to read, as nothing rings on after that. */
+  private length = 0;
 
   constructor(private readonly frontend: Frontend, private readonly nets: Networks, options: Partial<TranscribeOptions> = {}) {
     this.options = { ...DEFAULTS, ...options };
@@ -59,9 +71,10 @@ export class Transcriber {
 
   async processNext(source: AudioSource): Promise<void> {
     const from = this.index * this.step - this.pad;
-    const audio = new Float32Array(this.segment);
-    new RetunedSource(source, this.ratio).read(from, audio);
+    const audio = new Float32Array(this.segment), { checker, bias } = this.options, retuned = new RetunedSource(source, this.ratio);
+    retuned.read(from, audio);
     this.index++;
+    this.length = source.length / RATE;
     if (!audio.some((v) => v !== 0)) { this.advance(TRACKS.map(() => 0)); return; }
 
     const hop = this.frontend.head.hop, T = this.frontend.frames(this.segment), lastFrame = Math.round(this.segment / hop);
@@ -77,7 +90,7 @@ export class Transcriber {
       const count = Math.min(SCORE_BLOCK, TRACKS.length - p);
       const s = await this.nets.score(ctx.subarray(p * T * DIM, (p + count) * T * DIM), count);
       for (let i = 0; i < count; i++) {
-        for (const [begin, end] of decodeIntervals(s, i * T * T, T, this.startAt[p + i], this.options.bias)) spans.push({ track: p + i, begin, end });
+        for (const [begin, end] of decodeIntervals(s, i * T * T, T, this.startAt[p + i], checker && TRACKS[p + i] > 0 ? PROPOSE : bias)) spans.push({ track: p + i, begin, end });
       }
     }
     lap('score');
@@ -106,14 +119,34 @@ export class Transcriber {
         const s0 = Math.max(start + base, 0);
         found.push({ start: s0, end: Math.max(end + base, s0), pitch: TRACKS[s.track], velocity: v, hasOnset, hasOffset });
       });
+      if (checker) this.check(checker, found, x, retuned);
     }
     lap('attr');
     this.advance(resume);
     this.merge(found);
   }
 
+  /** Every strike the checker looked at, also those it turned down, for weighing several listens together. */
+  strikes(): Strike[] {
+    const out: Strike[] = this.result().notes.map((n) => ({ ...n, belief: n.belief ?? 1 }));
+    // Where segments overlap, the same strike was judged twice.
+    for (const d of [...this.doubts].sort((a, b) => b.belief! - a.belief!)) {
+      const start = d.start * this.ratio;
+      if (d.velocity >= FAINTEST && !out.some((o) => o.pitch === d.pitch && Math.abs(o.start - start) < SAME)) out.push({ start, end: d.end * this.ratio, pitch: d.pitch, velocity: d.velocity, belief: d.belief! });
+    }
+    return out.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+  }
+
+  /** Asks the checker about every strike in a segment. A key that was only ringing on belongs to the note before. */
+  private check(checker: Checker, found: Event[], seen: Float32Array, audio: AudioSource): void {
+    const mine = found.map((_, i) => i).filter((i) => found[i].pitch > 0 && found[i].hasOnset), size = DIM * 3, x = new Float32Array(mine.length * size);
+    mine.forEach((i, k) => x.set(seen.subarray(i * size, (i + 1) * size), k * size));
+    const belief = checker.judge(mine.map((i) => found[i]), x, audio);
+    mine.forEach((i, k) => { found[i].belief = belief[k]; });
+  }
+
   /** Notes so far. While recording, notes still sounding at the edge of the processed audio are included. */
-  result(): Transcription {
+  result(): { notes: (Note & { belief?: number })[]; pedals: Pedal[] } {
     const all: Event[] = [];
     for (const [pitch, every] of this.events) {
       const list = pitch > 0 ? every.filter((e) => e.velocity >= FAINTEST) : every;
@@ -126,10 +159,10 @@ export class Transcriber {
       });
     }
     all.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
-    const notes: Note[] = [], pedals: Pedal[] = [];
+    const notes: (Note & { belief?: number })[] = [], pedals: Pedal[] = [];
     for (const e of all) {
-      const start = e.start * this.ratio, end = e.end * this.ratio;
-      if (e.pitch > 0) notes.push({ start, end, pitch: e.pitch, velocity: e.velocity });
+      const start = e.start * this.ratio, end = Math.max(start + 0.01, Math.min(e.end * this.ratio, this.length || Infinity));
+      if (e.pitch > 0) notes.push({ start, end, pitch: e.pitch, velocity: e.velocity, ...(e.belief === undefined ? {} : { belief: e.belief }) });
       else pedals.push({ start, end, kind: e.pitch === -64 ? 'sustain' : 'soft' });
     }
     return { notes, pedals };
@@ -147,7 +180,16 @@ export class Transcriber {
       let list = this.events.get(e.pitch);
       if (!list) this.events.set(e.pitch, (list = []));
       const last = list[list.length - 1];
-      if (last && e.start < last.end) {
+      if (e.belief !== undefined && e.belief < 0.5) {
+        this.doubts.push(e);
+        // Still the sound of the note before it, if that reached this far.
+        if (last && e.start < last.end + 0.1) { last.end = Math.max(last.end, e.end); last.hasOffset = e.hasOffset; }
+        continue;
+      }
+      // Proposed twice over, but one stroke of the key.
+      if (e.belief !== undefined && last?.belief !== undefined && e.hasOnset && Math.abs(e.start - last.start) < SAME) {
+        Object.assign(last, { end: Math.max(last.end, e.end), hasOffset: e.hasOffset, belief: Math.max(last.belief, e.belief), velocity: Math.max(last.velocity, e.velocity) });
+      } else if (last && e.start < last.end) {
         if (e.hasOnset) list[list.length - 1] = e;
         else { last.hasOffset = e.hasOffset; last.end = Math.max(last.end, e.end); }
       } else if (e.hasOnset) list.push(e);

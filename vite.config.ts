@@ -35,7 +35,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{html,js,css,woff2,png}', 'capture-worklet.js'],
+        globPatterns: ['**/*.{html,js,css,woff2,png,bin}', 'capture-worklet.js'],
         globIgnores: ['ort/**', 'models/**', 'sw-handover.js'],
         clientsClaim: true, importScripts: ['sw-handover.js'],
         // The runtime, models and samples are large, so they are saved the first time they are used.

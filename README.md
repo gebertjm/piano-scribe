@@ -12,7 +12,8 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Writes sheet music for both hands, with key signature, voices and ties. It follows playback, and saves as PDF or MusicXML.
 - Plays back the recording or the written notes, and exports WAV and MIDI (as played, or with bars for notation apps).
 - Can write an older recording down again from its audio, after the app has improved.
-- Listens more closely on request: four times, each in another key, keeping the notes two listens agree on. In simulation this removes about a third of the mistakes in thick chords, mostly in the bass.
+- Looks at every note a second time before writing it. A small network, trained on simulated playing, tells keys that were struck from keys only ringing on and from echoes an octave up (`src/engine/checker.ts`; rebuilt with `bench/practice.ts` and `bench/train-checker.py`).
+- Listens more closely on request: four times, each in another key, and weighs how sure it was each time.
 - Offers updates with a button, and never restarts during a recording.
 - Works offline after first use.
 - Settings: checks for updates and opens the phone test.
