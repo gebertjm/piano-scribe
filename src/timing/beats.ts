@@ -107,6 +107,40 @@ export function place(s: Strike[]): Placement {
 const tempoCost = (k: number): number => TUNE.tempo * (Math.log2(60 / PERIOD[k] / TUNE.centre) / TUNE.spread) ** 2;
 const sameGrid = (a: number, b: number): boolean => (a % 3 === 0 && b % 3 === 0) || (a % 4 === 0 && b % 4 === 0);
 
+const EVEN = { least: 12, reach: 5, share: 0.8, apart: 2.6, fast: 0.17, near: [0.6, 1.5] };
+/**
+ * Runs, like arpeggios, are written in one note value even when the fingers are not quite even. Taken gap by
+ * gap, a slower stretch looks like longer notes. Here each gap is counted in steps of the run around it instead.
+ * Only for notes so fast that uneven fingers blur their lengths, and only where all are much alike.
+ */
+export function evenRuns(s: Strike[], p: Placement): Placement {
+  const n = s.length, gap = s.map((x, i) => (i ? x.time - s[i - 1].time : 0)), step = p.ticks.map((t, i) => (i ? t - p.ticks[i - 1] : 0)), period = [...p.period];
+  const usual = (i: number, a: number, b: number) => { const near = gap.slice(Math.max(a, i - EVEN.reach), Math.min(b, i + EVEN.reach + 1)).sort((x, y) => x - y); return near[near.length >> 1]; };
+  let changed = false;
+  for (let a = 1; a < n; ) {
+    // A run is one key at a time (two may fall together), with no gap far from the ones before it.
+    let b = a;
+    while (b < n && s[b].notes.length <= 2 && s[b - 1].notes.length <= 2 && gap[b] < EVEN.apart * usual(b, a, Math.min(n, b + EVEN.reach))) b++;
+    if (b - a >= EVEN.least) {
+      const pace = Array.from({ length: b - a }, (_, k) => usual(a + k, a, b)), steps = pace.map((m, k) => Math.max(1, Math.round(gap[a + k] / m)));
+      const alike = pace.filter((m, k) => gap[a + k] > EVEN.near[0] * m && gap[a + k] < EVEN.near[1] * m).length, middle = [...pace].sort((x, y) => x - y)[pace.length >> 1];
+      if (middle < EVEN.fast && alike >= EVEN.share * steps.length) {
+        // The note value that most of the run was given, in its steps.
+        const votes = new Map<number, number>();
+        steps.forEach((x, k) => { const u = step[a + k] / x; if (u > 0) votes.set(u, (votes.get(u) ?? 0) + 1); });
+        const unit = [...votes].filter(([u]) => u === 3 || u === 4 || u === 6 || u === 12).sort((x, y) => y[1] - x[1])[0]?.[0];
+        if (unit) steps.forEach((x, k) => { if (step[a + k] !== x * unit) changed = true; step[a + k] = x * unit; period[a + k] = (pace[k] * TICKS) / unit; });
+      }
+    }
+    a = Math.max(b, a + 1);
+  }
+  if (!changed) return p;
+  let at = p.ticks[0];
+  return { ticks: step.map((d) => (at += d)), period, cost: p.cost };
+}
+
+/** Extra cost of changing where everything from here on falls within the beat. */
+const SHIFT = 0.35;
 /** Weights of the second reading, which tells pauses from long notes (bench/tune-pauses.ts). */
 export const FLOW = { struck: 1.1, skipped: 0.396, pause: 1.54, longer: 1.37, least: 0.105, down: 2.41, slip: 0.0243, stretch: 0.0772, prior: 0.957, keep: 0.837, start: 3.23 };
 
@@ -148,7 +182,7 @@ function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?:
           const r = dt - want, sd = Math.sqrt(W.slip ** 2 + (W.stretch * want) ** 2);
           let slip = 0.5 * (r / sd) ** 2 + Math.log(sd / W.slip);
           if (r > W.least && !(d < (held?.get(i) ?? 0) - 0.01)) slip = Math.min(slip, W.pause + r * W.longer);
-          const v = cost[a] + slip + struck[c] + passed(a, c, k) - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : W.keep);
+          const v = cost[a] + slip + struck[c] + passed(a, c, k) - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : W.keep + ((d - was) % TICKS ? SHIFT : 0));
           if (v < next[c]) { next[c] = v; from[c] = a; step[c] = d; }
         }
       }
@@ -369,7 +403,8 @@ export function findRhythm(notes: Note[], meter?: Meter): Rhythm | undefined {
   return read(s, place(s), notes, meter);
 }
 /** The whole reading after the first pass over the notes. */
-export function read(s: Strike[], first: Placement, notes: Note[], meter?: Meter): Rhythm {
+export function read(s: Strike[], heard: Placement, notes: Note[], meter?: Meter): Rhythm {
+  const first = evenRuns(s, heard);
   const held = heldNotes(first), p = settle(s, first, 1, PHASES, undefined, held);
   let r = finish(s, p, notes, beatTimes(s, p), meter);
   if (meter && !meter.beatsPerBar) return r;

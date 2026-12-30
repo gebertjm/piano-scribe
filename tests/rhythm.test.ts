@@ -65,6 +65,17 @@ test('long notes that come round in every bar are not taken for pauses', () => {
   expect(mean(read)).toBeGreaterThan(0.9);
 });
 
+test('fast arpeggios from uneven fingers are written in one note value', () => {
+  const steps = Array.from({ length: 16 }, (_, seed) => {
+    const notes = Array.from({ length: 24 }, (_, i) => ({ beat: Math.floor(i / 4), beats: 1, pitch: 41 + [0, 7, 12, 16][i % 4], velocity: 70 }));
+    for (let i = 0; i < 96; i++) notes.push({ beat: 6 + i / 4, beats: 0.25, pitch: 33 + [0, 2, 4, 2][Math.floor(i / 24)] + [0, 4, 7, 12, 16, 19, 24, 19, 16, 12, 7, 4][i % 12], velocity: 65 });
+    const p = performWithBeats(notes, seed, { ...LOOSE, jitter: 0.022 }, 100), r = findRhythm(p.notes)!, run = p.notes.map((n, i) => ({ beat: n.beat, at: r.position[i] })).filter((n) => n.beat >= 6).map((n) => n.at);
+    const length = run.slice(1).map((x, i) => x - run[i]);
+    return Math.max(...[3, 4, 6, 12].map((v) => length.filter((x) => x === v).length)) / length.length;
+  });
+  expect(mean(steps)).toBeGreaterThan(0.9);
+});
+
 describe('6/8', () => {
   const play = (w: ReturnType<typeof repertoire>[number], seed: number) => ({ w, ...performWithBeats(w.notes, seed, LOOSE, w.bpm) });
   const six = [51, 52, 53].flatMap((s) => compoundPieces(s).map((w, k) => play(w, s * 7 + k)));
