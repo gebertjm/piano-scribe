@@ -1,5 +1,61 @@
 /** Which hand (staff) each note belongs to: 0 right, 1 left. */
 const LOW = 43, HIGH = 80, S = HIGH - LOW + 1;
+/** A fast run: this many strikes at least, no further apart than this in seconds, most of them single notes. */
+const RUN = { least: 8, gap: 0.28, single: 0.75 };
+/** What a hand covers without a stretch, in semitones, and how many strikes each way it has to cover at once. */
+const OCTAVE = 12, REACH = 6;
+/** Strikes a hand plays in a row, on average, when a run passes from hand to hand. */
+const TURN = 2.5;
+/** What one hand can play alone by moving along: this much at a time, and this much in all. */
+const ALONE = 16, TRAVEL = 28;
+const span = (p: number[]): number => (p.length ? Math.max(...p) - Math.min(...p) : 0);
+
+/** Fast runs of single notes, such as arpeggios. Gives the notes of each strike, one list for each run. */
+export function fastRuns(tick: number[], time: number[]): number[][][] {
+  const order = tick.map((_, i) => i).sort((a, b) => tick[a] - tick[b] || time[a] - time[b]), onsets: number[][] = [], out: number[][][] = [];
+  for (const i of order) { const g = onsets[onsets.length - 1]; if (g && tick[g[0]] === tick[i]) g.push(i); else onsets.push([i]); }
+  for (let a = 0, b; a < onsets.length; a = b) {
+    b = a + 1;
+    while (b < onsets.length && onsets[b].length <= 2 && onsets[b - 1].length <= 2 && time[onsets[b][0]] - time[onsets[b - 1][0]] < RUN.gap) b++;
+    const run = onsets.slice(a, b);
+    if (run.length >= RUN.least && run.filter((o) => o.length === 1).length >= RUN.single * run.length) out.push(run);
+  }
+  return out;
+}
+
+/**
+ * Shares a run between the hands (`hand`, as they were found note by note) so that neither has to cover more than an octave at a time. The
+ * dividing pitch may move with the harmony, but not from note to note. Gives nothing where the hands
+ * would alternate note by note, as with a melody over a broken chord, which is two lines and not one.
+ */
+export function shareRun(run: number[][], pitch: number[], hand: number[]): Map<number, number> | undefined {
+  const near = (i: number, by: number) => run.slice(Math.max(0, i - by), i + by + 1).flat(), notes = run.flat();
+  if (run.filter((_, i) => span(near(i, REACH >> 1).map((k) => pitch[k])) <= ALONE).length >= 0.8 * run.length) {
+    // One hand does it all: the one that had most of it.
+    const most = notes.filter((k) => hand[k]).length * 2 >= notes.length ? 1 : 0;
+    return span(notes.map((k) => pitch[k])) <= TRAVEL ? new Map(notes.map((k) => [k, most])) : undefined;
+  }
+  const all = notes.map((k) => pitch[k]), low = Math.min(...all) + 1, size = Math.max(...all) - low + 1, back: number[][] = [], out = new Map<number, number>();
+  let cost = new Array<number>(size).fill(0);
+  run.forEach((_, i) => {
+    const around = near(i, REACH).map((k) => pitch[k]), from: number[] = [];
+    cost = cost.map((_, s) => {
+      let v = Infinity;
+      for (let q = 0; q < size; q++) { const c = cost[q] + (i ? 0.5 * Math.abs(q - s) : 0); if (c < v) { v = c; from[s] = q; } }
+      const l = around.filter((p) => p < low + s), r = around.filter((p) => p >= low + s);
+      for (const h of [l, r]) if (h.length) v += 0.4 * Math.max(0, Math.max(...h) - Math.min(...h) - OCTAVE);
+      // Between equals, the hands stay well apart.
+      if (l.length && r.length) v -= 0.05 * Math.min(7, Math.min(...r) - Math.max(...l));
+      return v;
+    });
+    back.push(from);
+  });
+  for (let i = run.length - 1, s = cost.indexOf(Math.min(...cost)); i >= 0; s = back[i][s], i--) for (const k of run[i]) out.set(k, pitch[k] < low + s ? 1 : 0);
+  const turns: number[] = [];
+  run.forEach((o, i) => { if (i && out.get(o[0]) === out.get(run[i - 1][0])) turns[turns.length - 1]++; else turns.push(1); });
+  const easy = run.filter((_, i) => [0, 1].every((h) => span(near(i, REACH >> 1).filter((k) => out.get(k) === h).map((k) => pitch[k])) <= ALONE)).length;
+  return run.length / turns.length >= TURN && easy >= 0.8 * run.length ? out : undefined;
+}
 
 /**
  * Finds a dividing pitch that moves smoothly through the piece. At each moment it prefers a wide gap

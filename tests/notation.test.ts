@@ -70,3 +70,52 @@ test('a song on four plain chords gets the signature its notes fit', () => {
     expect((((findKey(notes).fifths - up * 7) % 12) + 12) % 12).toBe(0);
   }
 });
+
+describe('fast arpeggios', () => {
+  /** Up and down again over F, G, A minor and G, twice each, with the hand that plays each note. */
+  const play = (left: number[], right: number[], from = 29) => {
+    const hands: number[] = [], pitches: number[] = [];
+    for (const [root, third] of [[0, 4], [2, 4], [4, 3], [2, 4]]) for (let k = 0; k < 2; k++) {
+      const up = [...left.map((d) => [d, 1]), ...right.map((d) => [d, 0])], all = [...up, ...up.slice(1, -1).reverse()];
+      for (const [d, h] of all) { pitches.push(from + root + (d % 12 === 4 ? d - 4 + third : d)); hands.push(h); }
+    }
+    const notes = pitches.map((pitch, i) => ({ start: 0.5 + i * 0.17, end: 0.5 + i * 0.17 + 0.4, pitch, velocity: 70 }));
+    const r: Rhythm = { beats: Array.from({ length: Math.ceil(notes.length / 4) + 1 }, (_, i) => 0.5 + i * 0.68), beatsPerBar: 3, firstDownbeat: 0, position: notes.map((_, i) => i * 3), confidence: [] };
+    return { hands, notes, r, s: writeScore({ notes, pedals: [] }, r) };
+  };
+  const both = play([0, 4, 7, 12], [16, 23, 28]);
+
+  test('pass from hand to hand, an octave each', () => {
+    expect(both.s.hands).toEqual(both.hands);
+    expect(play([0, 4, 7, 12], [16, 19, 24, 28]).s.hands).toEqual(play([0, 4, 7, 12], [16, 19, 24, 28]).hands);
+  });
+  test('stay in one hand when one hand can play them', () => {
+    expect(new Set(play([0, 7, 12, 16], []).s.hands)).toEqual(new Set([1]));
+    expect(new Set(play([], [0, 7, 12, 16], 65).s.hands)).toEqual(new Set([0]));
+  });
+  test('keep the hand a player chose for a note', () => {
+    const notes = both.notes.map((n, i) => (i === 4 ? { ...n, hand: 1 as const } : n)), { hands } = writeScore({ notes, pedals: [] }, both.r);
+    expect(hands).toEqual(both.hands.map((h, i) => (i === 4 ? 1 : h)));
+  });
+  test('are written as one line, without notes held over the other hand', () => {
+    for (const b of both.s.bars) for (const v of b.voices) { expect(v.voice).toBe(0); for (const p of v.pieces) if (p.heads.length) expect(p.length).toBe(6); }
+  });
+  test('put the upper staff in the bass clef for as long as it is low, and no longer', () => {
+    expect(both.s.bars.every((b) => b.clefs.join('') === 'FF')).toBe(true);
+    const tune = Array.from({ length: 24 }, (_, i) => ({ start: 40 + (i >> 1) * 0.68, end: 40.6 + (i >> 1) * 0.68, pitch: i % 2 ? 48 : 72 + ((i >> 1) % 5), velocity: 70 })), beats = Math.ceil(both.notes.length / 12) * 3;
+    const s = writeScore({ notes: [...both.notes, ...tune], pedals: [] }, { ...both.r, beats: Array.from({ length: beats + 13 }, (_, i) => 0.5 + i * 0.68), position: [...both.r.position, ...tune.map((_, i) => (beats + (i >> 1)) * TICKS)] });
+    const upper = s.bars.map((b) => b.clefs[0]).join('');
+    expect(s.hands.slice(both.notes.length)).toEqual(tune.map((n) => (n.pitch < 60 ? 1 : 0)));
+    expect(upper).toMatch(/^F+GGGG$/);
+    const xml = toMusicXml(s, 'x').split('</measure>');
+    expect(xml.map((m) => (m.match(/<clef number="1"><sign>(.)/) ?? [])[1] ?? '').join('')).toBe('FG');
+    expect(xml.filter((m) => m.includes('<clef number="2">')).length).toBe(1);
+  });
+  test('ordinary pieces keep their usual clefs', () => {
+    for (const p of all) expect(writeScore({ notes: p.notes, pedals: [] }, known(p)).bars.every((b) => b.clefs.join('') === 'GF')).toBe(true);
+  });
+});
+test('a rest after a sixteenth fills the half beat first', () => {
+  expect(symbols(6, 18, true)).toEqual([6, 12]);
+  expect(symbols(0, 18, true)).toEqual([12, 6]);
+});

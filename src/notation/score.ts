@@ -1,6 +1,6 @@
 import type { Transcription } from '../engine/types';
 import { TICKS, type Rhythm } from '../timing/beats';
-import { splitHands } from './hands';
+import { fastRuns, shareRun, splitHands } from './hands';
 import { findKey, spell, type Key, type Spelled } from './key';
 
 /** Lengths are counted in 24ths of a beat, which fits thirty-seconds and sextuplets. In 6/8 the beat is a dotted quarter. */
@@ -12,7 +12,8 @@ export interface Head extends Spelled { pitch: number; /** Which of the notes gi
 /** One written symbol: a note, a chord, or a rest when it has no heads. */
 export interface Piece { at: number; length: number; heads: Head[]; graces: (Spelled & { pitch: number; note: number })[]; hidden: boolean }
 export interface Voice { staff: 0 | 1; voice: 0 | 1; pieces: Piece[] }
-export interface Bar { number: number; pickup: boolean; length: number; /** Beat of the rhythm it starts on. */ beat: number; voices: Voice[] }
+export interface Bar { number: number; pickup: boolean; length: number; /** Beat of the rhythm it starts on. */ beat: number; voices: Voice[]; /** Clef of the upper and the lower staff. */ clefs: [Clef, Clef] }
+export type Clef = 'G' | 'F'
 export interface Score { key: Key; beatsPerBar: number; compound: boolean; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
 
 interface Event { at: number; end: number; notes: number[]; graces: number[]; /** Exact end, when the player chose the length. */ fixed?: number }
@@ -61,7 +62,7 @@ export function symbols(at: number, length: number, rest = false, compound = fal
     } else if (o === 12 && length === BEAT && !rest && Math.floor(at / BEAT) % 2 === 0) d = BEAT;
     else {
       const room = Math.min(length, BEAT - o), sizes = o % 3 || room % 3 ? [16, 8, 4] : [18, 12, 9, 6, 3];
-      d = sizes.find((x) => x <= room && (x !== 12 || o % 6 === 0) && (x !== 18 || o % 6 === 0) && !(rest && (x === 18 || x === 9))) ?? room;
+      d = sizes.find((x) => x <= room && (x !== 12 || o % (rest ? 12 : 6) === 0) && (x !== 18 || o % 6 === 0) && !(rest && (x === 18 || x === 9))) ?? room;
     }
     out.push(d); at += d; length -= d;
   }
@@ -95,6 +96,29 @@ function makeRoom(voices: Event[][], pitch: (k: number) => number): void {
   }
 }
 
+/** Lines to add above or below the staff for a note, counted in steps of the scale. */
+const ledgers = (h: { step: string; octave: number }, clef: Clef): number => { const step = h.octave * 7 + 'CDEFGAB'.indexOf(h.step), low = clef === 'G' ? 30 : 18; return Math.floor(Math.max(0, low - step, step - low - 8) / 2); };
+/** Changes the clef of a staff for a stretch of bars that would otherwise hang on ledger lines. */
+function chooseClefs(bars: Bar[]): void {
+  for (const staff of [0, 1] as const) {
+    const usual: Clef = staff ? 'F' : 'G', other: Clef = staff ? 'G' : 'F';
+    const want = bars.map((b) => {
+      const heads = b.voices.filter((v) => v.staff === staff).flatMap((v) => v.pieces.flatMap((p) => p.heads));
+      if (!heads.length) return undefined;
+      const mean = (c: Clef) => heads.reduce((n, h) => n + ledgers(h, c), 0) / heads.length;
+      return mean(usual) >= 2.5 && mean(other) <= 1;
+    });
+    for (let a = 0; a < bars.length; a++) {
+      if (!want[a]) continue;
+      let b = a, last = a;
+      while (b + 1 < bars.length && want[b + 1] !== false) if (want[++b]) last = b;
+      // A bar or two is not worth a change of clef.
+      if (last > a + 1) for (let k = a; k <= last; k++) bars[k].clefs[staff] = other;
+      a = b;
+    }
+  }
+}
+
 /** Turns played notes and their rhythm into a piano score on two staves. */
 export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?: number): Score {
   const found = findKey(notes), key: Key = fifths === undefined || fifths === found.fifths ? found : { fifths, minor: false };
@@ -118,6 +142,15 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
   const open = notes.map((_, i) => i).filter((i) => notes[i].hand === undefined), pick = (a: number[]) => open.map((i) => a[i]);
   const split = splitHands(pick(notes.map((n) => n.pitch)), pick(tick), pick(release.map((t) => (t === Infinity ? 0 : t))), BEAT), hands = notes.map((n) => n.hand ?? 0);
   open.forEach((i, k) => { hands[i] = split[k] as 0 | 1; });
+  // An arpeggio that passes from hand to hand: each takes what lies within an octave, and every note ends where the next begins.
+  const until = new Map<number, number>();
+  for (const run of fastRuns(tick, notes.map((n) => n.start))) {
+    if (new Set(run.flat().map((i) => hands[i])).size < 2) continue;
+    const share = shareRun(run, notes.map((n) => n.pitch), hands);
+    if (!share) continue;
+    for (const [i, hand] of share) hands[i] = notes[i].hand ?? (hand as 0 | 1);
+    run.slice(1).forEach((o, k) => { for (const i of run[k]) until.set(i, tick[o[0]]); });
+  }
   const voices: Event[][][] = [[[], []], [[], []]];
   for (const staff of [0, 1]) {
     const chords = new Map<number, Event>();
@@ -155,6 +188,7 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
       // When the hand strikes again on the next bar line, a note is not meant to be held far beyond it.
       const slack = (struck.has(barEnd) ? 1.6 : 0.75) * quarter, long = up - e.at >= per / 2 && barEnd - up < 1.3 * quarter && next >= barEnd;
       if (e.fixed !== undefined) e.end = Math.min(next, e.fixed);
+      else if (e.notes.every((k) => until.has(k))) e.end = Math.min(next, ...e.notes.map((k) => until.get(k)!));
       else if (up === Infinity || (long && up < barEnd + slack)) e.end = Math.min(next, barEnd);
       // Small gaps are touch, not silence. A short overhang past the bar line is touch too.
       else if (up > next - quarter) e.end = next > barEnd && up < barEnd + slack ? barEnd : next;
@@ -188,8 +222,9 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
       }
       out.push({ staff, voice, pieces });
     }
-    bars.push({ number: bar + 1, pickup: bar < 0, length: end - start, beat: start / BEAT, voices: out });
+    bars.push({ number: bar + 1, pickup: bar < 0, length: end - start, beat: start / BEAT, voices: out, clefs: ['G', 'F'] });
   }
+  chooseClefs(bars);
   return { key, beatsPerBar: r.beatsPerBar, compound, bpm, bars, hands };
 }
 
