@@ -97,7 +97,7 @@ export function TakeScreen({ id }: { id: string }) {
   };
   const result: Transcription | undefined = take?.result ?? running?.result;
   const score = useMemo(() => (take?.truth && take.result ? compare(take.truth, take.result.notes) : undefined), [take]);
-  const sheet = useMemo(() => (take?.rhythm && take.result ? writeScore(take.result, take.rhythm, { keys: take.fifths, ...(take.plain ? {} : { loud: take.loud, level: take.level }) }) : undefined), [take?.rhythm, take?.result, take?.fifths, take?.loud, take?.level, take?.plain]);
+  const sheet = useMemo(() => (take?.rhythm && take.result ? writeScore(take.result, take.rhythm, { keys: take.fifths, ...(take.plain ? {} : { loud: take.loud, level: take.level, touch: take.touch }) }) : undefined), [take?.rhythm, take?.result, take?.fifths, take?.loud, take?.level, take?.touch, take?.plain]);
   const found = useMemo(() => (!fixing || tab !== 'beat' || !sheet ? undefined : take!.fifths === undefined ? sheet.keys : writeScore(take!.result!, take!.rhythm!).keys), [fixing, tab, sheet]);
   const xml = useMemo(() => (sheet ? toMusicXml(sheet, take!.title) : ''), [sheet, take?.title]);
   const missed = useMemo(() => (take?.truth && take.result ? take.truth.filter((p) => !take.result!.notes.some((n) => n.pitch === p.pitch && Math.abs(n.start - p.start) < 0.06)) : undefined), [take]);

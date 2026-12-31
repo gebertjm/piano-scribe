@@ -14,3 +14,11 @@ export function soundLevel(parts: ArrayLike<number>[], full = 32768): number[] {
   }
   return out;
 }
+
+/** How loud one strike came out, in decibels: its strongest stretch of 0.3 seconds. */
+export function strikeLevel(pcm: ArrayLike<number>, full = 32768): number {
+  const level = soundLevel([pcm], full).map((d) => 10 ** (d / 10)), span = Math.min(level.length, Math.round(0.3 / LEVEL_STEP));
+  let best = 0;
+  for (let i = 0; i + span <= level.length; i++) best = Math.max(best, level.slice(i, i + span).reduce((a, b) => a + b, 0) / span);
+  return 10 * Math.log10(best + 1e-10);
+}

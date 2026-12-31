@@ -1,5 +1,6 @@
 import { openDB, type DBSchema } from 'idb';
 import type { PianoProfile } from '../calibration/profile';
+import type { Touch } from '../calibration/touch';
 import type { Note, Transcription } from '../engine/types';
 import type { LoudMark } from '../notation/dynamics';
 import type { KeyMark } from '../notation/key';
@@ -26,6 +27,8 @@ export interface Take {
   fifths?: number | KeyMark[];
   /** How loud the recording is over time (engine/level.ts). */
   level?: number[];
+  /** How loud the piano was measured to be from where the phone sat, for live recordings. */
+  touch?: Touch;
   /** Loudness marks chosen by the player. */
   loud?: LoudMark[];
   /** Leaves loudness marks out of the sheet music. */

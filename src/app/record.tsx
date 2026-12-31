@@ -52,7 +52,7 @@ export function Record() {
       const m = await openMic();
       if (gone) { m.close(); return; }
       mic = m;
-      take.pianoId = piano?.id; take.filtered = m.processed; setFiltered(m.processed);
+      take.pianoId = piano?.id; take.touch = piano?.touch; take.filtered = m.processed; setFiltered(m.processed);
       await saveTake(take);
       void navigator.storage?.persist?.();
       void holdScreen(); document.addEventListener('visibilitychange', holdScreen);

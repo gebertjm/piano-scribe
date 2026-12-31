@@ -1,5 +1,6 @@
 import type { Note } from '../engine/types';
 import { LEVEL_STEP } from '../engine/level';
+import { levelOf, TOUCH_LOUDNESS, type Touch } from '../calibration/touch';
 
 /** From very soft to very loud. */
 export const LEVELS = ['pp', 'p', 'mp', 'mf', 'f', 'ff'] as const;
@@ -7,15 +8,15 @@ export const LEVELS = ['pp', 'p', 'mp', 'mf', 'f', 'ff'] as const;
 const CENTRE = [36, 48, 60, 72, 84, 96];
 const middle = (a: number[]): number => a.sort((x, y) => x - y)[a.length >> 1];
 
-/** How far the sound level is trusted, the power by which loudness becomes sound, how fast a string fades, how long a strike is measured and how far around it to look, in seconds. */
-const SOUND = { trust: 0.75, law: 1.7, fade: 1, strike: 0.3, around: 2.5 };
+/** How far the sound level is trusted for passages and, on a calibrated piano, for the whole piece, the largest correction of a whole piece that is believed, the power by which loudness becomes sound, how fast a string fades, how long a strike is measured and how far around it to look, in seconds. */
+const SOUND = { trust: 0.75, whole: 0.9, most: 40, law: 1.7, fade: 1, strike: 0.3, around: 2.5 };
 /**
  * How loud each note was, for the piece. The transcriber listens to a few seconds at a time and evens out their volume first, so it
  * tells loud notes from soft ones near them but makes soft passages too loud. The level of the recording puts that right:
- * where there is more sound than the notes explain, they were louder. How far away the phone was cannot be known, so the
- * middle of the piece stays where it was.
+ * where there is more sound than the notes explain, they were louder. On a piano whose touch was calibrated, how much sound
+ * a note should make is known. Otherwise how far away the phone was cannot be known, and the middle of the piece stays where it was.
  */
-export function trueLoudness(notes: Note[], level?: number[]): number[] {
+export function trueLoudness(notes: Note[], level?: number[], touch?: Touch): number[] {
   const heard = notes.map((n) => n.velocity);
   if (!level?.length || !notes.length) return heard;
   const order = notes.map((_, i) => i).sort((a, b) => notes[a].start - notes[b].start), power = (db: number) => 10 ** (db / 10);
@@ -24,19 +25,25 @@ export function trueLoudness(notes: Note[], level?: number[]): number[] {
     const t = notes[order[a]].start, from = Math.round(t / LEVEL_STEP), part = level.slice(from, from + Math.round(SOUND.strike / LEVEL_STEP));
     for (b = a + 1; b < order.length && notes[order[b]].start - t < 0.05; ) b++;
     if (!part.length) continue;
-    let expected = 1e-9;
-    for (let k = b - 1; k >= 0 && notes[order[k]].start > t - 6; k--) { const n = notes[order[k]]; if (n.end >= t + 0.05) expected += (n.velocity / 100) ** (2 * SOUND.law) * Math.exp((-2 * Math.max(0, t - n.start)) / SOUND.fade); }
-    at.push(t); more.push(10 * Math.log10(Math.max(1e-9, part.reduce((x, y) => x + power(y), 0) / part.length - quiet) / expected));
+    let expected = 1e-10;
+    for (let k = b - 1; k >= 0 && notes[order[k]].start > t - 6; k--) { const n = notes[order[k]]; if (n.end >= t + 0.05) expected += (touch ? power(levelOf(touch, n.pitch, n.velocity)) : (n.velocity / 100) ** (2 * SOUND.law)) * Math.exp((-2 * Math.max(0, t - n.start)) / SOUND.fade); }
+    at.push(t); more.push(10 * Math.log10(Math.max(1e-10, part.reduce((x, y) => x + power(y), 0) / part.length - quiet) / expected));
   }
   if (!more.length) return heard;
   const usual = middle([...more]), scale = SOUND.trust / (20 * SOUND.law);
+  // Decibels for each step of loudness on this piano.
+  const slope = touch ? (touch.levels[2] - touch.levels[0]) / (TOUCH_LOUDNESS[2] - TOUCH_LOUDNESS[0]) : 0;
+  // So far off, the phone or the volume of the piano must have moved since.
+  if (touch && Math.abs(usual / slope) > SOUND.most) return trueLoudness(notes, level);
   let lo = 0, hi = 0;
   const out = heard.slice();
   for (const i of order) {
     const t = notes[i].start;
     while (lo < at.length && at[lo] < t - SOUND.around) lo++;
     while (hi < at.length && at[hi] <= t + SOUND.around) hi++;
-    if (hi > lo) out[i] = Math.min(127, Math.max(1, heard[i] * 10 ** (scale * (middle(more.slice(lo, hi)) - usual))));
+    if (hi === lo) continue;
+    const extra = middle(more.slice(lo, hi)) - usual;
+    out[i] = Math.min(127, Math.max(1, touch ? heard[i] + (SOUND.trust * extra + SOUND.whole * usual) / slope : heard[i] * 10 ** (scale * extra)));
   }
   return out;
 }

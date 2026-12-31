@@ -9,7 +9,7 @@
 - About one pause in five is still written as extra time, usually half a beat.
 - A move to the closest key, one sharp or flat away, usually keeps the old signature and gets accidentals instead. "From here", under Fix, Notes, sets a key by hand.
 - Pedal marks. The pedal is detected, but the sheet music does not show it.
-- Loudness marks are at most half a step off on average in simulation. A new texture, such as chords after a single line, can still earn a false mark. How far away the phone was cannot be told, so the middle of a piece comes out around mp or mf.
+- Loudness marks are at most half a step off on average in simulation. A new texture, such as chords after a single line, can still earn a false mark. Unless loudness was calibrated, how far away the phone was cannot be told, so the middle of a piece comes out around mp or mf. Calibrated, a whole piece is about 5 steps of 127 off in simulation, against 12. This has not been tried on a real piano, and opened files do not use it.
 - The loudness in the MIDI files is as the transcriber heard it, without the level of the recording, so soft passages are too loud in them.
 - Tuning key by key. Calibration corrects the overall pitch only.
 - In thick chords about one note in ten is still missed or added after listening closely, mostly low notes: which of two beats a bass note belongs to, under the pedal.

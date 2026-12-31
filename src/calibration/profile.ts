@@ -1,3 +1,5 @@
+import type { Touch } from './touch';
+
 export interface PianoProfile {
   id: string;
   name: string;
@@ -11,6 +13,8 @@ export interface PianoProfile {
   /** Background noise and loudest peak, in dB below full scale. */
   noiseDb: number;
   peakDb: number;
+  /** How loud the piano is from the phone's place, if that was measured. */
+  touch?: Touch;
 }
 
 /** Every third key over four octaves: enough to see the overall tuning and how it varies. */

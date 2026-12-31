@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { noteName, readKey } from '../calibration/pitch';
 import { CALIBRATION_KEYS, describeTuning, looksLikeWrongKey, outliers, summarise, type PianoProfile } from '../calibration/profile';
+import { summariseTouch, TOUCH_KEYS, TOUCHES, type Touch } from '../calibration/touch';
+import { strikeLevel } from '../engine/level';
 import { RATE } from '../engine/types';
 import { levelDb, openMic, type Mic } from './audio';
 import { deletePiano, listPianos, savePiano, setSetting } from './db';
 import { drawKeyboard, INK, layout, prepare } from './roll';
 import { Bar, go } from './ui';
 
+const NONE = {};
 const LISTEN = Math.round(1.4 * RATE), SKIP = Math.round(0.08 * RATE);
 
 /** Reads keys one at a time from the live microphone. */
@@ -15,7 +18,9 @@ class KeyListener {
   private take: Int16Array[] | undefined;
   private rest = 0;
   noise = -90; peak = -90;
-  constructor(mic: Mic, private readonly on: { noise(db: number): void; hearing(): void; key(x: Float32Array): void }) { mic.onBlock = (b) => this.block(b); }
+  /** Expecting a soft strike, which stands out less. */
+  soft = false;
+  constructor(mic: Mic, private readonly on: { noise(db: number): void; hearing(): void; key(x: Float32Array, all: Int16Array): void }) { mic.onBlock = (b) => this.block(b); }
   private block(b: Int16Array): void {
     const { rms, peak } = levelDb(b);
     if (this.quiet.length < 20) {
@@ -26,13 +31,13 @@ class KeyListener {
     if (this.take) {
       this.take.push(b); this.peak = Math.max(this.peak, peak);
       if (this.take.reduce((n, p) => n + p.length, 0) < LISTEN) return;
-      const x = new Float32Array(LISTEN - SKIP);
+      const x = new Float32Array(LISTEN - SKIP), all = new Int16Array(this.take.reduce((n, p) => n + p.length, 0));
       let at = -SKIP;
-      for (const p of this.take) for (const v of p) { if (at >= 0 && at < x.length) x[at] = v / 32768; at++; }
+      for (const p of this.take) for (const v of p) { all[at + SKIP] = v; if (at >= 0 && at < x.length) x[at] = v / 32768; at++; }
       this.take = undefined; this.rest = 3;
-      this.on.key(x);
+      this.on.key(x, all);
     } else if (this.rest > 0) this.rest--;
-    else if (rms > Math.max(this.noise + 14, -52) && rms > this.last + 6) { this.take = [b]; this.on.hearing(); }
+    else if (rms > (this.soft ? Math.max(this.noise + 8, -62) : Math.max(this.noise + 14, -52)) && rms > this.last + 6) { this.take = [b]; this.on.hearing(); }
     this.last = this.take ? -90 : rms;
   }
   private last = -90;
@@ -62,29 +67,37 @@ function KeyMap({ target, done, hearing }: { target: number; done: Record<number
 }
 
 export function Calibrate({ view }: { view?: string }) {
-  const [saved, setSaved] = useState<PianoProfile>(), [step, setStep] = useState<'intro' | 'quiet' | 'keys' | 'done'>('intro');
+  const [saved, setSaved] = useState<PianoProfile>(), [step, setStep] = useState<'intro' | 'quiet' | 'keys' | 'touch' | 'done'>('intro');
   const [keys, setKeys] = useState<Record<number, number>>({}), [index, setIndex] = useState(0), [hint, setHint] = useState<string>(), [hearing, setHearing] = useState(false), [error, setError] = useState<string>(), [name, setName] = useState('My piano'), [levels, setLevels] = useState({ noise: -90, peak: -90 });
-  const mic = useRef<Mic | undefined>(undefined), listener = useRef<KeyListener | undefined>(undefined), state = useRef({ keys, index, doubt: undefined as number | undefined });
-  state.current.keys = keys; state.current.index = index;
-  useEffect(() => { if (view) void listPianos().then((l) => { const p = l.find((x) => x.id === view); if (p) { setSaved(p); setKeys(p.keys); setStep('done'); } }); return () => mic.current?.close(); }, []);
+  const [strikes, setStrikes] = useState<Record<number, number>[]>([]), [touch, setTouch] = useState<Touch>(), [flat, setFlat] = useState(false);
+  const mic = useRef<Mic | undefined>(undefined), listener = useRef<KeyListener | undefined>(undefined), state = useRef({ keys, index, doubt: undefined as number | undefined, step, strikes });
+  Object.assign(state.current, { keys, index, step, strikes });
+  useEffect(() => { if (view) void listPianos().then((l) => { const p = l.find((x) => x.id === view); if (p) { setSaved(p); setKeys(p.keys); setTouch(p.touch); setStep('done'); } }); return () => mic.current?.close(); }, []);
 
   const next = (k: Record<number, number>) => {
     state.current.doubt = undefined;
     setKeys(k);
     if (state.current.index + 1 < CALIBRATION_KEYS.length) { setIndex(state.current.index + 1); return; }
-    setLevels({ noise: listener.current!.noise, peak: listener.current!.peak });
-    mic.current?.close(); mic.current = undefined; setStep('done');
+    startTouch();
   };
-  const begin = async () => {
-    setError(undefined);
+  const startTouch = () => { state.current.doubt = undefined; setHint(undefined); setStrikes([]); listener.current!.soft = true; setStep('touch'); };
+  const finish = (all: Record<number, number>[]) => {
+    const t = summariseTouch(all);
+    setTouch(t ?? saved?.touch); setFlat(all.length > 0 && !t); setLevels({ noise: listener.current!.noise, peak: listener.current!.peak });
+    mic.current?.close(); mic.current = undefined; setHearing(false); setStep('done');
+    if (saved && t) { const p = { ...saved, touch: t }; setSaved(p); void savePiano(p); }
+  };
+  const begin = async (only?: 'touch') => {
+    setError(undefined); setHint(undefined);
     try {
       mic.current = await openMic();
       setStep('quiet');
       listener.current = new KeyListener(mic.current, {
-        noise: () => setStep('keys'),
+        noise: () => (only ? startTouch() : setStep('keys')),
         hearing: () => { setHearing(true); setHint(undefined); },
-        key: (x) => {
+        key: (x, all) => {
           setHearing(false);
+          if (state.current.step === 'touch') { struck(x, all); return; }
           const s = state.current, midi = CALIBRATION_KEYS[s.index], r = readKey(x, midi);
           if (r.confidence < 0.35) { setHint(`That did not sound like ${noteName(midi)}. Try it again.`); return; }
           // A surprising reading is only believed when it comes out the same twice.
@@ -94,19 +107,31 @@ export function Calibrate({ view }: { view?: string }) {
       });
     } catch (e) { setError((e as Error).message); }
   };
+  const struck = (x: Float32Array, all: Int16Array) => {
+    const s = state.current.strikes, count = s.reduce((n, k) => n + Object.keys(k).length, 0), how = Math.floor(count / TOUCH_KEYS.length), midi = TOUCH_KEYS[count % TOUCH_KEYS.length];
+    if (readKey(x, midi).confidence < 0.3) { setHint(how ? `That did not sound like ${noteName(midi)}. Try it again.` : `That was hard to hear. Play ${noteName(midi)} again, a touch louder.`); return; }
+    const level = strikeLevel(all), before = s[how - 1]?.[midi];
+    // Asked for once more, then believed: some pianos and some phones allow little difference.
+    if (before !== undefined && level < before + 2 && state.current.doubt !== count) { state.current.doubt = count; setHint(`That was no louder than your ${TOUCHES[how - 1]} touch. Try it again.`); return; }
+    const next = s.slice(); next[how] = { ...next[how], [midi]: level };
+    listener.current!.soft = count + 1 < TOUCH_KEYS.length; setStrikes(next);
+    if (count + 1 === TOUCH_KEYS.length * TOUCHES.length) finish(next);
+  };
   const store = async () => {
-    const p: PianoProfile = { id: crypto.randomUUID(), name: name.trim() || 'My piano', created: Date.now(), keys, ...summarise(keys), noiseDb: levels.noise, peakDb: levels.peak };
+    const p: PianoProfile = { id: crypto.randomUUID(), name: name.trim() || 'My piano', created: Date.now(), keys, ...summarise(keys), noiseDb: levels.noise, peakDb: levels.peak, ...(touch ? { touch } : {}) };
     await savePiano(p); await setSetting('piano', p.id); go('/', true);
   };
 
   const sum = summarise(keys), odd = outliers(keys), midi = CALIBRATION_KEYS[index];
+  const hits = strikes.reduce((n, k) => n + Object.keys(k).length, 0), how = Math.min(2, Math.floor(hits / TOUCH_KEYS.length)), key = TOUCH_KEYS[hits % TOUCH_KEYS.length];
   return (
     <main class="screen">
       <Bar title={saved?.name ?? 'Calibrate a piano'} />
       {error && <p class="note bad" role="alert">{error}</p>}
       {step === 'intro' && <>
         <p>You will play {CALIBRATION_KEYS.length} single keys. The app measures how each one is tuned, so your music is written with the keys you pressed even if the piano has drifted.</p>
-        <p class="soft">Put the phone where it will sit when you record, and keep the room quiet.</p>
+        <p>Then you will play {TOUCH_KEYS.length} keys softly, normally and loudly, so the app can tell <i>p</i> from <i>f</i> on this piano.</p>
+        <p class="soft">Put the phone where it will sit when you record, and keep the room quiet. On a digital piano, set the volume you will use.</p>
         <div class="dock"><button class="btn main" onClick={() => void begin()}>Start</button></div>
       </>}
       {step === 'quiet' && <div class="empty"><h2>Quiet, please</h2><p class="soft">Listening to the room for two seconds.</p></div>}
@@ -116,12 +141,21 @@ export function Calibrate({ view }: { view?: string }) {
         <p class="small soft num">Key {index + 1} of {CALIBRATION_KEYS.length}</p>
         <button class="btn quiet" onClick={() => next(keys)}>Skip this key</button>
       </>}
+      {step === 'touch' && <>
+        <div class="empty" style="gap:14px" aria-live="polite"><p class="soft">Play and hold</p><p class="big">{noteName(key)}</p><h2>{['Softly', 'Normally', 'Loudly'][how]}</h2><p class={hint ? 'warn' : 'soft'}>{hint ?? (hearing ? 'Listening…' : ['As soft as you would ever play', 'Your everyday touch', 'As loud as you would ever play'][how])}</p></div>
+        <KeyMap target={key} done={strikes[how] ?? NONE} hearing={hearing} />
+        <p class="small soft num">Loudness {Math.min(9, hits + 1)} of {TOUCH_KEYS.length * TOUCHES.length}</p>
+        <button class="btn quiet" onClick={() => finish([])}>Skip loudness</button>
+      </>}
       {step === 'done' && <>
         <h2>{Object.keys(keys).length ? describeTuning(sum) : 'No keys were measured'}</h2>
         {Object.keys(keys).length > 0 && <Curve keys={keys} />}
         {odd.length > 0 && <p>{odd.map(noteName).join(', ')} {odd.length > 1 ? 'stand' : 'stands'} out from the rest. Notes there are more likely to need checking.</p>}
         {sum.uneven >= 10 && <p class="note">The overall tuning is corrected. Differences between keys are not, so expect a few more missed notes on this piano.</p>}
-        {!saved && levels.peak > -1 && <p class="note">Some keys overloaded the microphone. Move the phone further away before recording.</p>}
+        {flat ? <p class="note">Soft and loud came out nearly alike, so loudness could not be calibrated. The phone may be evening out the volume.</p>
+          : <p>{touch ? `Loudness calibrated: ${Math.round(touch.levels[2] - touch.levels[0])} decibels from soft to loud. It holds while the phone stays in the same place${saved ? '. After moving it, or changing the volume of a digital piano, measure it again' : ''}.` : 'Loudness is not calibrated. Marks from pp to ff will be judged from the music alone.'}</p>}
+        {saved && <button class="btn" onClick={() => void begin('touch')}>{touch ? 'Calibrate loudness again' : 'Calibrate loudness'}</button>}
+        {levels.peak > -1 && <p class="note">Some keys overloaded the microphone. Move the phone further away before recording.</p>}
         {saved ? <button class="btn quiet" onClick={() => { if (confirm(`Remove ${saved.name}? Recordings stay.`)) void deletePiano(saved.id).then(() => go('/', true)); }}>Remove this piano</button> : <>
           <label class="field"><span>Name</span><input type="text" value={name} onInput={(e) => setName(e.currentTarget.value)} /></label>
           <div class="dock"><button class="btn main" disabled={!Object.keys(keys).length} onClick={() => void store()}>Save piano</button></div>

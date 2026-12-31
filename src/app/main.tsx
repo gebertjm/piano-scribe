@@ -58,7 +58,7 @@ function Home() {
           </div>
         </section>
       ) : (
-        <button class="piano" onClick={() => go('/calibrate')}><div><strong>Calibrate your piano</strong><p class="small soft">Two minutes at the keys. Helps most if it is out of tune.</p></div></button>
+        <button class="piano" onClick={() => go('/calibrate')}><div><strong>Calibrate your piano</strong><p class="small soft">Two minutes at the keys, for its tuning and its loudness.</p></div></button>
       )}
       {takes && (takes.length ? (
         <ul class="takes">{takes.map((t) => (

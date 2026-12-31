@@ -1,3 +1,4 @@
+import type { Touch } from '../calibration/touch';
 import type { Transcription } from '../engine/types';
 import { TICKS, type Rhythm } from '../timing/beats';
 import { runsOf, shareRun, splitHands } from './hands';
@@ -155,9 +156,9 @@ function putCues(bars: Bar[], marks: LoudMark[], starts: number[], tick: number[
 }
 
 /** What the player chose, or the level of the recording, from which loudness marks are worked out. Without either, there are none. */
-export interface Choices { keys?: number | KeyMark[]; loud?: LoudMark[]; level?: number[] }
+export interface Choices { keys?: number | KeyMark[]; loud?: LoudMark[]; level?: number[]; /** How loud the piano was measured to be, if it was. */ touch?: Touch }
 /** Turns played notes and their rhythm into a piano score on two staves. */
-export function writeScore({ notes, pedals }: Transcription, r: Rhythm, { keys: chosen, loud: marks, level }: Choices = {}): Score {
+export function writeScore({ notes, pedals }: Transcription, r: Rhythm, { keys: chosen, loud: marks, level, touch }: Choices = {}): Score {
   const per = r.beatsPerBar * BEAT, lead = r.firstDownbeat * BEAT, tick = snap(r.position, r.compound), compound = !!r.compound;
   // What counts as a gap between notes is judged in quarters, and lengths are rounded to those or, in 6/8, to eighths.
   const quarter = quarterOf(compound), even = compound ? 8 : BEAT;
@@ -268,7 +269,7 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, { keys: 
   chooseClefs(bars);
   let loud = marks ?? [];
   if (!marks && level) {
-    const how = trueLoudness(notes, level), struck: { start: number; loud: number }[][] = inBar.map(() => []);
+    const how = trueLoudness(notes, level, touch), struck: { start: number; loud: number }[][] = inBar.map(() => []);
     notes.forEach((n, i) => struck[barOf(tick[i]) - from].push({ start: n.start, loud: how[i] }));
     loud = findMarks(struck);
   }
