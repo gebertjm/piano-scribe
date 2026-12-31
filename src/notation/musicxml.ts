@@ -1,4 +1,5 @@
-import { BEAT, quarterOf, type Bar, type Piece, type Score, type Voice } from './score';
+import { LEVELS } from './dynamics';
+import { BEAT, quarterOf, type Bar, type Piece, type Cue, type Score, type Voice } from './score';
 
 const TYPES: Record<number, [type: string, dots: number, flags: number]> = {
   96: ['whole', 0, 0], 72: ['half', 1, 0], 48: ['half', 0, 0], 36: ['quarter', 1, 0], 24: ['quarter', 0, 0], 18: ['eighth', 1, 1], 12: ['eighth', 0, 1], 9: ['16th', 1, 2], 6: ['16th', 0, 2], 3: ['32nd', 0, 3],
@@ -26,7 +27,10 @@ function groups(pieces: Piece[], want: (p: Piece) => boolean, halves: boolean): 
   return out;
 }
 
-function voiceXml(v: Voice, bar: Bar, two: boolean, compound: boolean): string {
+/** Loudness marks go between the staves. */
+const cueXml = (c: Cue): string => `<direction placement="below"><direction-type>${c.level !== undefined ? `<dynamics><${LEVELS[c.level]}/></dynamics>` : `<wedge type="${c.stop ? 'stop' : c.swell === 1 ? 'crescendo' : 'diminuendo'}" number="1"/>`}</direction-type><staff>1</staff></direction>`;
+
+function voiceXml(v: Voice, bar: Bar, two: boolean, compound: boolean, cues: Map<number, string>): string {
   const { pieces } = v, TYPE = compound ? COMPOUND : TYPES, tuplet = new Map<number, string>(), beams = new Map<number, string>();
   for (const g of groups(pieces, (p) => !compound && triplet(p.length), true)) {
     tuplet.set(g[0], '<tuplet type="start" number="1" bracket="yes"/>');
@@ -46,7 +50,10 @@ function voiceXml(v: Voice, bar: Bar, two: boolean, compound: boolean): string {
     });
   }
   const voice = `<voice>${v.staff * 4 + v.voice + 1}</voice>`, staff = `<staff>${v.staff + 1}</staff>`, stem = two ? `<stem>${v.voice ? 'down' : 'up'}</stem>` : '';
-  return pieces.map((p, i) => {
+  // Each mark is written once, by the first voice with something at that moment.
+  const cue = (at: number) => { const x = cues.get(at) ?? ''; cues.delete(at); return x; };
+  return pieces.map((p, i) => cue(p.at) + note(p, i)).join('') + cue(bar.length);
+  function note(p: Piece, i: number): string {
     if (!p.heads.length && p.length === bar.length) return `<note${p.hidden ? ' print-object="no"' : ''}><rest measure="yes"/><duration>${p.length}</duration>${voice}${staff}</note>`;
     const [type, dots] = TYPE[p.length], mod = !compound && triplet(p.length) ? '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>' : '';
     const look = `${voice}<type>${type}</type>${'<dot/>'.repeat(dots)}${mod}`, tup = tuplet.get(i) ?? '';
@@ -56,15 +63,19 @@ function voiceXml(v: Voice, bar: Bar, two: boolean, compound: boolean): string {
       const tie = (h.tieFrom ? '<tie type="stop"/>' : '') + (h.tieTo ? '<tie type="start"/>' : ''), marks = tie.replace(/tie /g, 'tied ') + (k ? '' : tup);
       return `<note>${k ? '<chord/>' : ''}${pitchXml(h)}<duration>${p.length}</duration>${tie}${look}${stem}${staff}${k ? '' : beams.get(i) ?? ''}${marks ? `<notations>${marks}</notations>` : ''}</note>`;
     }).join('');
-  }).join('');
+  }
 }
 
 /** MusicXML, which MuseScore, Dorico, Sibelius and Finale can all open. */
 export function toMusicXml(s: Score, title: string): string {
   const bars = s.bars.map((bar, i) => {
     const clefs = bar.clefs.map((c, k) => (i && s.bars[i - 1].clefs[k] === c ? '' : `<clef number="${k + 1}"><sign>${c}</sign><line>${c === 'G' ? 2 : 4}</line></clef>`)).join('');
-    const head = i ? (clefs ? `<attributes>${clefs}</attributes>` : '') : `<attributes><divisions>${quarterOf(s.compound)}</divisions><key><fifths>${s.key.fifths}</fifths><mode>${s.key.minor ? 'minor' : 'major'}</mode></key><time><beats>${s.compound ? s.beatsPerBar * 3 : s.beatsPerBar}</beats><beat-type>${s.compound ? 8 : 4}</beat-type></time><staves>2</staves>${clefs}</attributes><direction placement="above"><direction-type><metronome parentheses="no"><beat-unit>quarter</beat-unit>${s.compound ? '<beat-unit-dot/>' : ''}<per-minute>${s.bpm}</per-minute></metronome></direction-type><staff>1</staff><sound tempo="${s.compound ? s.bpm * 1.5 : s.bpm}"/></direction>`;
-    const body = bar.voices.map((v) => voiceXml(v, bar, bar.voices.filter((w) => w.staff === v.staff).length > 1, s.compound)).join(`<backup><duration>${bar.length}</duration></backup>`);
+    const key = i && s.bars[i - 1].key.fifths === bar.key.fifths ? '' : `<key><fifths>${bar.key.fifths}</fifths><mode>${bar.key.minor ? 'minor' : 'major'}</mode></key>`;
+    const head = i ? (key || clefs ? `<attributes>${key}${clefs}</attributes>` : '') : `<attributes><divisions>${quarterOf(s.compound)}</divisions>${key}<time><beats>${s.compound ? s.beatsPerBar * 3 : s.beatsPerBar}</beats><beat-type>${s.compound ? 8 : 4}</beat-type></time><staves>2</staves>${clefs}</attributes><direction placement="above"><direction-type><metronome parentheses="no"><beat-unit>quarter</beat-unit>${s.compound ? '<beat-unit-dot/>' : ''}<per-minute>${s.bpm}</per-minute></metronome></direction-type><staff>1</staff><sound tempo="${s.compound ? s.bpm * 1.5 : s.bpm}"/></direction>`;
+    const cues = new Map<number, string>();
+    // A hairpin ends before the next mark begins.
+    for (const c of [...bar.cues].sort((a, b) => a.at - b.at || Number(!!b.stop) - Number(!!a.stop))) cues.set(c.at, (cues.get(c.at) ?? '') + cueXml(c));
+    const body = bar.voices.map((v) => voiceXml(v, bar, bar.voices.filter((w) => w.staff === v.staff).length > 1, s.compound, cues)).join(`<backup><duration>${bar.length}</duration></backup>`);
     return `<measure number="${bar.number}"${bar.pickup ? ' implicit="yes"' : ''}>${head}${body}${i === s.bars.length - 1 ? '<barline location="right"><bar-style>light-heavy</bar-style></barline>' : ''}</measure>`;
   }).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>

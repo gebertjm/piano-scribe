@@ -1,7 +1,8 @@
 import type { Transcription } from '../engine/types';
 import { TICKS, type Rhythm } from '../timing/beats';
 import { runsOf, shareRun, splitHands } from './hands';
-import { findKey, spell, type Key, type Spelled } from './key';
+import { findMarks, trueLoudness, type LoudMark } from './dynamics';
+import { findKey, findKeys, spell, type Key, type KeyMark, type Spelled } from './key';
 
 /** Lengths are counted in 24ths of a beat, which fits thirty-seconds and sextuplets. In 6/8 the beat is a dotted quarter. */
 export const BEAT = 24;
@@ -12,9 +13,11 @@ export interface Head extends Spelled { pitch: number; /** Which of the notes gi
 /** One written symbol: a note, a chord, or a rest when it has no heads. */
 export interface Piece { at: number; length: number; heads: Head[]; graces: (Spelled & { pitch: number; note: number })[]; hidden: boolean }
 export interface Voice { staff: 0 | 1; voice: 0 | 1; pieces: Piece[] }
-export interface Bar { number: number; pickup: boolean; length: number; /** Beat of the rhythm it starts on. */ beat: number; voices: Voice[]; /** Clef of the upper and the lower staff. */ clefs: [Clef, Clef] }
+export interface Bar { number: number; pickup: boolean; length: number; /** Beat of the rhythm it starts on. */ beat: number; voices: Voice[]; /** Clef of the upper and the lower staff. */ clefs: [Clef, Clef]; key: Key; /** Loudness marks, each where a note starts, and where hairpins end. */ cues: Cue[] }
+/** A loudness mark on the page. A hairpin that starts at one cue ends at the next one that says so. */
+export interface Cue { at: number; level?: number; swell?: 1 | -1; stop?: true }
 export type Clef = 'G' | 'F'
-export interface Score { key: Key; beatsPerBar: number; compound: boolean; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
+export interface Score { /** Key signatures in order, the first one from the start. */ keys: KeyMark[]; /** Loudness marks in order, if it has any. */ loud: LoudMark[]; beatsPerBar: number; compound: boolean; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
 
 interface Event { at: number; end: number; notes: number[]; graces: number[]; /** Exact end, when the player chose the length. */ fixed?: number }
 
@@ -119,9 +122,42 @@ function chooseClefs(bars: Bar[]): void {
   }
 }
 
+/** The signatures a player chose, each put on the nearest bar line. */
+function chosenKeys(chosen: number | KeyMark[], bars: Transcription['notes'][], start: (bar: number) => number): { bar: number; key: Key }[] {
+  const marks = typeof chosen === 'number' ? [{ time: 0, fifths: chosen }] : [...chosen].sort((a, b) => a.time - b.time), at = new Map<number, number>();
+  marks.forEach((m, i) => { let bar = 0; if (i) for (let b = 1; b < bars.length; b++) if (Math.abs(start(b) - m.time) < Math.abs(start(bar) - m.time)) bar = b; at.set(bar, m.fifths); });
+  const order = [...at].sort((a, b) => a[0] - b[0]).filter(([, f], i, all) => !i || all[i - 1][1] !== f);
+  return order.map(([bar, fifths], i) => ({ bar, key: findKey(bars.slice(bar, order[i + 1]?.[0]).flat(), fifths) }));
+}
+
+/** Puts loudness marks on the notes they were given for, and ends each hairpin where the next mark begins. */
+function putCues(bars: Bar[], marks: LoudMark[], starts: number[], tick: number[], startOf: (bar: number) => number, barOf: (t: number) => number): void {
+  if (!bars.length) return;
+  const from = barOf(Math.min(...tick)), placed = new Map<number, LoudMark>();
+  for (const m of [...marks].sort((a, b) => a.time - b.time)) {
+    let near = 0;
+    starts.forEach((t, i) => { if (Math.abs(t - m.time) < Math.abs(starts[near] - m.time)) near = i; });
+    placed.set(tick[near], m);
+  }
+  const put = (t: number, cue: Omit<Cue, 'at'>, end = false) => {
+    let k = Math.min(bars.length - 1, Math.max(0, barOf(t) - from));
+    // A hairpin that runs up to a bar line ends before it.
+    if (end && k && t === startOf(k + from)) k--;
+    const at = Math.min(bars[k].length, t - startOf(k + from)), spots = [...bars[k].voices.flatMap((v) => v.pieces.map((p) => p.at)), ...(end ? [bars[k].length] : [])];
+    bars[k].cues.push({ at: spots.reduce((x, y) => (Math.abs(y - at) < Math.abs(x - at) ? y : x)), ...cue });
+  };
+  const order = [...placed].sort((a, b) => a[0] - b[0]);
+  order.forEach(([t, m], i) => {
+    if (m.swell && order[i - 1]?.[1].swell !== m.swell) put(t, { swell: m.swell });
+    if (m.level !== undefined) put(t, { level: m.level });
+    if (m.swell && order[i + 1]?.[1].swell !== m.swell) put(order[i + 1]?.[0] ?? startOf(from + bars.length), { stop: true }, true);
+  });
+}
+
+/** What the player chose, or the level of the recording, from which loudness marks are worked out. Without either, there are none. */
+export interface Choices { keys?: number | KeyMark[]; loud?: LoudMark[]; level?: number[] }
 /** Turns played notes and their rhythm into a piano score on two staves. */
-export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?: number): Score {
-  const found = findKey(notes), key: Key = fifths === undefined || fifths === found.fifths ? found : { fifths, minor: false };
+export function writeScore({ notes, pedals }: Transcription, r: Rhythm, { keys: chosen, loud: marks, level }: Choices = {}): Score {
   const per = r.beatsPerBar * BEAT, lead = r.firstDownbeat * BEAT, tick = snap(r.position, r.compound), compound = !!r.compound;
   // What counts as a gap between notes is judged in quarters, and lengths are rounded to those or, in 6/8, to eighths.
   const quarter = quarterOf(compound), even = compound ? 8 : BEAT;
@@ -136,6 +172,9 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
   });
   const first = Math.min(...tick), final = Math.max(...tick, ...fixed.map((t) => (t ?? 0) - 1)), barOf = (t: number) => Math.floor((t - lead) / per), from = barOf(first), to = barOf(final), limit = lead + (to + 1) * per;
   const startOf = (b: number) => Math.max(0, lead + b * per);
+  const inBar: Transcription['notes'][] = Array.from({ length: to - from + 1 }, () => []);
+  notes.forEach((n, i) => inBar[barOf(tick[i]) - from].push(n));
+  const keys = chosen === undefined ? findKeys(inBar) : chosenKeys(chosen, inBar, (b) => timeAt(r, startOf(b + from))), keyOf = (bar: number) => keys[keys.findLastIndex((k) => k.bar <= Math.max(0, bar - from))].key;
   // Notes caught by the pedal ring on after the finger lifts, so their length says nothing about how to write them.
   const release = notes.map((n, i) => fixed[i] ?? (pedals.some((p) => p.kind === 'sustain' && p.start < n.end - 0.05 && Math.abs(p.end - n.end) < 0.12) ? Infinity : tickAt(r, n.end)));
 
@@ -198,7 +237,7 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
 
   const bars: Bar[] = [];
   for (let bar = from; bar <= to; bar++) {
-    const start = startOf(bar), end = lead + (bar + 1) * per, out: Voice[] = [];
+    const start = startOf(bar), end = lead + (bar + 1) * per, out: Voice[] = [], key = keyOf(bar);
     for (const staff of [0, 1] as const) for (const voice of [0, 1] as const) {
       const within = (e: Event) => e.at < end && e.end > start, mine = voices[staff][voice].filter(within), other = voices[staff][1 - voice].filter(within).length;
       if (voice && !mine.length) continue;
@@ -209,10 +248,12 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
       else {
         for (const e of mine) {
           const x = Math.max(e.at, start), y = Math.min(e.end, end), sizes = symbols(x - start, y - x, false, compound);
+          // A note tied over a change of key keeps its name.
+          const own = keyOf(barOf(e.at));
           if (x > at) rest(at, x);
           let t = x;
           sizes.forEach((d, i) => {
-            const heads = e.notes.map((k) => ({ ...spell(notes[k].pitch, key), pitch: notes[k].pitch, note: k, tieFrom: t > e.at, tieTo: t + d < e.end })).sort((p, q) => p.pitch - q.pitch);
+            const heads = e.notes.map((k) => ({ ...spell(notes[k].pitch, own), pitch: notes[k].pitch, note: k, tieFrom: t > e.at, tieTo: t + d < e.end })).sort((p, q) => p.pitch - q.pitch);
             pieces.push({ at: t - start, length: d, heads, graces: i || t > e.at ? [] : e.graces.map((k) => ({ ...spell(notes[k].pitch, key), pitch: notes[k].pitch, note: k })), hidden: false });
             t += d;
           });
@@ -222,10 +263,17 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
       }
       out.push({ staff, voice, pieces });
     }
-    bars.push({ number: bar + 1, pickup: bar < 0, length: end - start, beat: start / BEAT, voices: out, clefs: ['G', 'F'] });
+    bars.push({ number: bar + 1, pickup: bar < 0, length: end - start, beat: start / BEAT, voices: out, clefs: ['G', 'F'], key, cues: [] });
   }
   chooseClefs(bars);
-  return { key, beatsPerBar: r.beatsPerBar, compound, bpm, bars, hands };
+  let loud = marks ?? [];
+  if (!marks && level) {
+    const how = trueLoudness(notes, level), struck: { start: number; loud: number }[][] = inBar.map(() => []);
+    notes.forEach((n, i) => struck[barOf(tick[i]) - from].push({ start: n.start, loud: how[i] }));
+    loud = findMarks(struck);
+  }
+  putCues(bars, loud, notes.map((n) => n.start), tick, startOf, barOf);
+  return { keys: keys.map((k) => ({ time: k.bar ? timeAt(r, startOf(k.bar + from)) : 0, fifths: k.key.fifths })), loud, beatsPerBar: r.beatsPerBar, compound, bpm, bars, hands };
 }
 
 /** Where every note starts on the page. Ornaments have no place of their own. */

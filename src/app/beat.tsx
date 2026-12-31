@@ -1,5 +1,5 @@
 import type { Note } from '../engine/types';
-import { keyName } from '../notation/key';
+import { keyName, type KeyMark } from '../notation/key';
 import { meterName, retime, setMeter, type Meter, type Rhythm } from '../timing/beats';
 
 /** Reads the rhythm away from the interface, which can take a few seconds for a long take. */
@@ -13,9 +13,10 @@ export function readRhythm(notes: Note[], taps?: number[], meter?: Meter): Promi
 }
 
 const METERS: Meter[] = [false, true].flatMap((compound) => [2, 3, 4].map((beatsPerBar) => ({ beatsPerBar, compound })));
-const signature = (f: number) => (f ? `${Math.abs(f)} ${f > 0 ? 'sharp' : 'flat'}${Math.abs(f) > 1 ? 's' : ''}` : 'no sharps or flats');
+export const KEYS = [0, 1, 2, 3, 4, 5, 6, -1, -2, -3, -4, -5, -6];
+export const signature = (f: number) => (f ? `${Math.abs(f)} ${f > 0 ? 'sharp' : 'flat'}${Math.abs(f) > 1 ? 's' : ''}` : 'no sharps or flats');
 
-interface Props { notes: Note[]; rhythm: Rhythm; busy: boolean; fifths?: number; found: number; onKey(f?: number): void; onChange(r: Rhythm): void; onTap(): void; onAuto(): void }
+interface Props { notes: Note[]; rhythm: Rhythm; busy: boolean; fifths?: number | KeyMark[]; found: KeyMark[]; onKey(f?: number): void; onChange(r: Rhythm): void; onTap(): void; onAuto(): void }
 
 export function BeatTools({ notes, rhythm, busy, fifths, found, onKey, onChange, onTap, onAuto }: Props) {
   const shift = (times: number) => { let r = rhythm; for (let i = 0; i < times; i++) r = retime(r, 'shift'); onChange(r); };
@@ -24,9 +25,10 @@ export function BeatTools({ notes, rhythm, busy, fifths, found, onKey, onChange,
       <div class="toggle" role="group" aria-label="Time signature">{METERS.map((m) => { const on = meterName(rhythm) === meterName(m); return <button key={meterName(m)} aria-pressed={on} onClick={() => { if (!on) onChange(setMeter(rhythm, notes, m)); }}>{meterName(m)}</button>; })}</div>
       <div class="row">
         <Step label="Bar lines" less="Bar lines one beat earlier" more="Bar lines one beat later" onLess={() => shift(rhythm.beatsPerBar - 1)} onMore={() => shift(1)} />
-        <select aria-label="Key signature" value={fifths ?? 'auto'} onChange={(e) => onKey(e.currentTarget.value === 'auto' ? undefined : Number(e.currentTarget.value))}>
-          <option value="auto">Key: {signature(found)}</option>
-          {[0, 1, 2, 3, 4, 5, 6, -1, -2, -3, -4, -5, -6].map((f) => <option key={f} value={f}>{signature(f)} ({keyName(f)})</option>)}
+        <select aria-label="Key signature" value={typeof fifths === 'object' ? 'marked' : fifths ?? 'auto'} onChange={(e) => onKey(e.currentTarget.value === 'auto' ? undefined : Number(e.currentTarget.value))}>
+          <option value="auto">Key: {found.length > 1 ? `${found.length} found` : signature(found[0].fifths)}</option>
+          {typeof fifths === 'object' && <option value="marked">Key: as you set it</option>}
+          {KEYS.map((f) => <option key={f} value={f}>{signature(f)} ({keyName(f)})</option>)}
         </select>
       </div>
       <div class="row tight">

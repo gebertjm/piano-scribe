@@ -2,7 +2,10 @@ import { useMemo, useState } from 'preact/hooks';
 import type { Note, Pedal } from '../engine/types';
 import { BEAT, places, tickAt, timeAt, writeScore, written, type Score } from '../notation/score';
 import { TICKS, type Rhythm } from '../timing/beats';
-import { Step } from './beat';
+import { LEVELS, type LoudMark } from '../notation/dynamics';
+import type { KeyMark } from '../notation/key';
+import { KEYS, signature, Step } from './beat';
+import { barOfNote, keyFrom, loudFrom, markAt } from './marks';
 
 export interface Edited { notes: Note[]; rhythm: Rhythm; picked?: number }
 const LOWEST = 21, HIGHEST = 108;
@@ -39,7 +42,7 @@ export function changeLength(notes: Note[], pedals: Pedal[], rhythm: Rhythm, sco
   const steps = (rhythm.compound ? COMPOUND : triplet ? TRIPLET : PLAIN).filter((x) => (by > 0 ? x > now.length : x < now.length));
   for (const x of by > 0 ? steps : steps.reverse()) {
     const end = timeAt(rhythm, now.at + x), next = notes.map((n, k) => (now.together.includes(k) ? { ...n, end: Math.max(n.start + 0.05, end), fixedEnd: true as const } : n));
-    const got = written(writeScore({ notes: next, pedals }, rhythm, score.key.fifths), i);
+    const got = written(writeScore({ notes: next, pedals }, rhythm, { keys: score.keys }), i);
     if (got && (got.length - now.length) * by > 0) return { notes: next, rhythm, picked: i };
   }
   return undefined;
@@ -67,7 +70,7 @@ export function moveNote(notes: Note[], pedals: Pedal[], rhythm: Rhythm, score: 
     const start = same.length ? same[same.length >> 1] : timeAt(rhythm, tick), end = Math.max(start + 0.05, timeAt(rhythm, tickAt(rhythm, notes[i].end) + tick - (from * BEAT) / TICKS));
     const next = notes.map((n, k) => (k === i ? { ...n, start, end, hand: n.hand ?? (score.hands[i] as 0 | 1) } : n)), moved = { ...rhythm, position: rhythm.position.map((p, k) => (k === i ? place : p)) };
     // Only if the page can show it there without shifting its neighbours.
-    const after = places(writeScore({ notes: next, pedals }, moved, score.key.fifths));
+    const after = places(writeScore({ notes: next, pedals }, moved, { keys: score.keys }));
     if (after.get(i) === tick && others.every((k) => !before.has(k) || (after.get(k) ?? before.get(k)) === before.get(k))) return { notes: next, rhythm: moved, picked: i };
   }
   return undefined;
@@ -132,21 +135,31 @@ export function neighbour(notes: Note[], rhythm: Rhythm, i: number | undefined, 
   return i === undefined ? order[0] : order[Math.min(order.length - 1, Math.max(0, order.indexOf(i) + by))];
 }
 
-export function NoteTools({ notes, pedals, rhythm, score, picked, hand, name, onPick, onEdit }: { notes: Note[]; pedals: Pedal[]; rhythm: Rhythm; score: Score; picked?: number; hand: number; name: string; onPick(i: number): void; onEdit(e: Edited): void }) {
+export function NoteTools({ notes, pedals, rhythm, score, picked, hand, name, onPick, onEdit, onKey, onLoud }: { onKey(k: KeyMark[]): void; /** Not given while the marks are hidden. */ onLoud?: (m: LoudMark[]) => void; notes: Note[]; pedals: Pedal[]; rhythm: Rhythm; score: Score; picked?: number; hand: number; name: string; onPick(i: number): void; onEdit(e: Edited): void }) {
   const none = picked === undefined, i = picked ?? 0, now = none ? undefined : written(score, i);
   const longer = useMemo(() => (now ? changeLength(notes, pedals, rhythm, score, i, 1) : undefined), [notes, score, picked]), shorter = useMemo(() => (now ? changeLength(notes, pedals, rhythm, score, i, -1) : undefined), [notes, score, picked]);
   const move = (by: 1 | -1) => { const e = moveNote(notes, pedals, rhythm, score, i, by); if (e) onEdit(e); };
   const [rest, setRest] = useState(false);
   if (rest && !none) {
     const to = (by: 1 | -1, bar?: boolean) => { const at = restTo(rhythm, i, by, bar), e = moveRest(notes, rhythm, i, at); return { at, e, go: () => { if (e) onEdit(e); } }; };
-    const [less, more, lineBefore, lineAfter] = [to(-1), to(1), to(-1, true), to(1, true)], bar = (at: number) => { const b = barAt(rhythm, at); return b < 1 ? 'the pickup' : `bar ${b}`; }, here = `${bar(placeOf(rhythm, score, i))}, ${placeName(rhythm, score, i).toLowerCase()}`;
+    const mark = markAt(score, notes, i), [less, more, lineBefore, lineAfter] = [to(-1), to(1), to(-1, true), to(1, true)], bar = (at: number) => { const b = barAt(rhythm, at); return b < 1 ? 'the pickup' : `bar ${b}`; }, here = `${bar(placeOf(rhythm, score, i))}, ${placeName(rhythm, score, i).toLowerCase()}`;
     return (
       <>
-        <p class="small rest">Move everything from {name} on</p>
+        <p class="small rest">Everything from {name} on</p>
         <Step label={here[0].toUpperCase() + here.slice(1)} less="All earlier" more="All later" noLess={!less.e} noMore={!more.e} onLess={less.go} onMore={more.go} />
         <div class="row tight">
           <button class="btn" disabled={!lineBefore.e} onClick={lineBefore.go}>{lineBefore.e ? `Start of ${bar(lineBefore.at)}` : 'Bar line before'}</button>
           <button class="btn" disabled={!lineAfter.e} onClick={lineAfter.go}>Start of {bar(lineAfter.at)}</button>
+        </div>
+        <div class="row tight">
+          <select aria-label="Key from this bar on" value={barOfNote(score, i).key.fifths} onChange={(e) => onKey(keyFrom(score, rhythm, i, Number(e.currentTarget.value)))}>
+            {KEYS.map((f) => <option key={f} value={f}>Key: {signature(f)}</option>)}
+          </select>
+          {onLoud && <select aria-label="Loudness from here on" value={mark ? mark.level ?? (mark.swell === 1 ? 'up' : 'down') : 'none'} onChange={(e) => { const v = e.currentTarget.value; onLoud(loudFrom(score, notes, i, v === 'none' ? undefined : v === 'up' ? { swell: 1 } : v === 'down' ? { swell: -1 } : { level: Number(v) })); }}>
+            <option value="none">Loudness: no mark</option>
+            {LEVELS.map((l, k) => <option key={l} value={k}>Loudness: {l}</option>)}
+            <option value="up">Getting louder</option><option value="down">Getting softer</option>
+          </select>}
         </div>
         <button class="btn" onClick={() => setRest(false)}>Back to one note</button>
       </>

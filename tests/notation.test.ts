@@ -14,7 +14,7 @@ test('gives notes to the hand that played them', () => {
   expect(mean(all.map((p) => { const { hands } = writeScore({ notes: p.notes, pedals: [] }, known(p)); return hands.filter((h, i) => h === p.notes[i].writtenHand).length / hands.length; }))).toBeGreaterThan(0.95);
 });
 test('finds the key signature', () => {
-  expect(mean(all.map((p) => Number(writeScore({ notes: p.notes, pedals: [] }, known(p)).key.fifths === p.w.fifths)))).toBeGreaterThan(0.85);
+  expect(mean(all.map((p) => Number(writeScore({ notes: p.notes, pedals: [] }, known(p)).keys.map((k) => k.fifths).join() === String(p.w.fifths))))).toBeGreaterThan(0.85);
 });
 test('spells notes to suit the key', () => {
   const name = (p: number, fifths: number, minor = false) => { const s = spell(p, { fifths, minor }); return s.step + (['bb', 'b', '', '#', '##'][s.alter + 2]) + s.octave; };

@@ -1,6 +1,8 @@
 import { openDB, type DBSchema } from 'idb';
 import type { PianoProfile } from '../calibration/profile';
 import type { Note, Transcription } from '../engine/types';
+import type { LoudMark } from '../notation/dynamics';
+import type { KeyMark } from '../notation/key';
 import type { Rhythm } from '../timing/beats';
 
 export interface Take {
@@ -20,8 +22,14 @@ export interface Take {
   result?: Transcription;
   /** Beats and bars, once worked out or corrected by the player. */
   rhythm?: Rhythm;
-  /** Key signature chosen by the player, as sharps (positive) or flats (negative). */
-  fifths?: number;
+  /** Key signature chosen by the player, as sharps (positive) or flats (negative), or several with where they begin. */
+  fifths?: number | KeyMark[];
+  /** How loud the recording is over time (engine/level.ts). */
+  level?: number[];
+  /** Loudness marks chosen by the player. */
+  loud?: LoudMark[];
+  /** Leaves loudness marks out of the sheet music. */
+  plain?: boolean;
   /** For simulated takes: the notes that were really played. */
   truth?: Note[];
 }
@@ -52,8 +60,10 @@ export async function deleteTake(id: string): Promise<void> {
 
 const range = (id: string) => IDBKeyRange.bound([id, 0], [id, Infinity]);
 export const saveAudio = async (id: string, index: number, pcm: Int16Array) => { await (await db).put('audio', pcm, [id, index]); };
+/** Reads the audio of a recording piece by piece. */
+export const audioParts = async (id: string): Promise<Int16Array[]> => (await db).getAll('audio', range(id));
 export async function loadAudio(id: string): Promise<Int16Array> {
-  const parts = await (await db).getAll('audio', range(id));
+  const parts = await audioParts(id);
   const out = new Int16Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
   for (const p of parts) { out.set(p, at); at += p.length; }
