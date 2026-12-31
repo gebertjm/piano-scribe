@@ -83,6 +83,8 @@ export function Sheet({ xml, score, rhythm, zoom, onZoom, pos, playing, onSeek, 
         document.body.append(el);
         try {
           const d = new lib.current.OpenSheetMusicDisplay(el, { autoResize: false, backend: 'svg', drawTitle: false, drawPartNames: false, drawingParameters: 'compacttight' });
+          // Room for the pedal line under the last staff.
+          d.EngravingRules.PageBottomMargin = 3;
           await d.load(xml);
           d.zoom = zoom; d.render();
           // The player may have left the piece in the meantime.

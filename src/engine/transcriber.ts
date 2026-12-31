@@ -1,6 +1,8 @@
 import type { Checker } from './checker';
 import { continuousBernoulliMean, decodeIntervals } from './decode';
 import type { Frontend } from './frontend';
+import { LEVEL_STEP, soundLevel } from './level';
+import { findPedal, pedalBelief } from './pedal';
 import { RetunedSource, ratioForCents } from './resample';
 import { RATE, type AudioSource, type Networks, type Note, type Pedal, type Strike, type Transcription } from './types';
 
@@ -22,6 +24,8 @@ export interface TranscribeOptions {
 export const SAME = 0.07;
 /** With a checker the network may propose more, as wrong ones are taken out afterwards. */
 const PROPOSE = 5;
+/** The push towards presses of the second opinion on the pedal. */
+const KEEN = 2;
 /** Fainter than any key a player can sound. The network gives such a loudness only to notes that were not played. */
 export const FAINTEST = 12;
 export const DEFAULTS: TranscribeOptions = { stepSeconds: 14, tuningCents: 0, bias: 2 };
@@ -43,6 +47,9 @@ export class Transcriber {
   private readonly events = new Map<number, Event[]>();
   /** Strikes the checker did not believe. */
   private readonly doubts: Event[] = [];
+  /** What the network made of the sustain pedal at every frame, where segments overlap weighed towards their middle, and how loud the recording is. */
+  private readonly pedal = { plain: [] as number[], keen: [] as number[], weight: [] as number[] };
+  private readonly level: number[] = [];
   private index = 0;
   /** Seconds of sound there were to read, as nothing rings on after that. */
   private length = 0;
@@ -75,6 +82,7 @@ export class Transcriber {
     retuned.read(from, audio);
     this.index++;
     this.length = source.length / RATE;
+    this.measure(source);
     if (!audio.some((v) => v !== 0)) { this.advance(TRACKS.map(() => 0)); return; }
 
     const hop = this.frontend.head.hop, T = this.frontend.frames(this.segment), lastFrame = Math.round(this.segment / hop);
@@ -89,6 +97,7 @@ export class Transcriber {
     for (let p = 0; p < TRACKS.length; p += SCORE_BLOCK) {
       const count = Math.min(SCORE_BLOCK, TRACKS.length - p);
       const s = await this.nets.score(ctx.subarray(p * T * DIM, (p + count) * T * DIM), count);
+      if (!p) this.believe(s, T, Math.round(from / hop));
       for (let i = 0; i < count; i++) {
         for (const [begin, end] of decodeIntervals(s, i * T * T, T, this.startAt[p + i], checker && TRACKS[p + i] > 0 ? PROPOSE : bias)) spans.push({ track: p + i, begin, end });
       }
@@ -124,6 +133,23 @@ export class Transcriber {
     lap('attr');
     this.advance(resume);
     this.merge(found);
+  }
+
+  /** Adds the network's belief in the pedal for a segment that starts at frame `at`. */
+  private believe(score: Float32Array, T: number, at: number): void {
+    const { plain, keen, weight } = this.pedal, a = pedalBelief(score, T, 0), b = pedalBelief(score, T, KEEN);
+    while (weight.length < at + T) { plain.push(0); keen.push(0); weight.push(0); }
+    for (let i = Math.max(0, -at); i < T; i++) { const w = Math.min(i, T - 1 - i) + 1, k = at + i; plain[k] += a[i] * w; keen[k] += b[i] * w; weight[k] += w; }
+  }
+
+  /** Follows how loud the recording is as far as it has been read. */
+  private measure(source: AudioSource): void {
+    const size = Math.round(LEVEL_STEP * RATE), end = Math.min(source.length, Math.round(((this.index * this.step - this.pad + this.segment) * this.ratio))), from = this.level.length * size, count = Math.floor((end - from) / size);
+    if (count <= 0) return;
+    // A little of what came before settles the filter.
+    const lead = Math.min(4, this.level.length), x = new Float32Array((lead + count) * size);
+    source.read(from - lead * size, x);
+    this.level.push(...soundLevel([x], 1).slice(lead));
   }
 
   /** Every strike the checker looked at, also those it turned down, for weighing several listens together. */
@@ -165,7 +191,9 @@ export class Transcriber {
       if (e.pitch > 0) notes.push({ start, end, pitch: e.pitch, velocity: e.velocity, ...(e.belief === undefined ? {} : { belief: e.belief }) });
       else pedals.push({ start, end, kind: e.pitch === -64 ? 'sustain' : 'soft' });
     }
-    return { notes, pedals };
+    const { plain, keen, weight } = this.pedal, step = (this.frontend.head.hop / RATE) * this.ratio, count = Math.min(weight.length, Math.floor(this.length / step) + 1), mean = (x: number[]) => Float64Array.from({ length: count }, (_, i) => (weight[i] ? x[i] / weight[i] : 0));
+    const sustain = findPedal({ step, plain: mean(plain), keen: mean(keen) }, notes, pedals.flatMap((p) => (p.kind === 'sustain' ? [[p.start, p.end]] : [])), this.level);
+    return { notes, pedals: [...pedals.filter((p) => p.kind === 'soft'), ...sustain.map(([start, end]) => ({ start, end, kind: 'sustain' as const }))].sort((a, b) => a.start - b.start) };
   }
 
   private advance(resume: number[]): void {

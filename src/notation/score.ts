@@ -1,3 +1,4 @@
+import { findPedalMarks, type PedalMark } from './pedal';
 import type { Touch } from '../calibration/touch';
 import type { Transcription } from '../engine/types';
 import { TICKS, type Rhythm } from '../timing/beats';
@@ -16,9 +17,9 @@ export interface Piece { at: number; length: number; heads: Head[]; graces: (Spe
 export interface Voice { staff: 0 | 1; voice: 0 | 1; pieces: Piece[] }
 export interface Bar { number: number; pickup: boolean; length: number; /** Beat of the rhythm it starts on. */ beat: number; voices: Voice[]; /** Clef of the upper and the lower staff. */ clefs: [Clef, Clef]; key: Key; /** Loudness marks, each where a note starts, and where hairpins end. */ cues: Cue[] }
 /** A loudness mark on the page. A hairpin that starts at one cue ends at the next one that says so. */
-export interface Cue { at: number; level?: number; swell?: 1 | -1; stop?: true }
+export interface Cue { at: number; level?: number; swell?: 1 | -1; stop?: true; pedal?: 'start' | 'change' | 'stop' }
 export type Clef = 'G' | 'F'
-export interface Score { /** Key signatures in order, the first one from the start. */ keys: KeyMark[]; /** Loudness marks in order, if it has any. */ loud: LoudMark[]; beatsPerBar: number; compound: boolean; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
+export interface Score { /** Key signatures in order, the first one from the start. */ keys: KeyMark[]; /** Loudness marks in order, if it has any. */ loud: LoudMark[]; /** Pedal marks in order. */ pedal: PedalMark[]; beatsPerBar: number; compound: boolean; bpm: number; bars: Bar[]; /** Staff each note was written on, in the order given. */ hands: number[] }
 
 interface Event { at: number; end: number; notes: number[]; graces: number[]; /** Exact end, when the player chose the length. */ fixed?: number }
 
@@ -155,10 +156,29 @@ function putCues(bars: Bar[], marks: LoudMark[], starts: number[], tick: number[
   });
 }
 
+/** Puts pedal marks under the notes and rests of the lower staff, where they are closest to the moment they were given for. Marks that say nothing new are left out. */
+function putPedal(bars: Bar[], marks: PedalMark[], place: (time: number) => number, starts: number[]): void {
+  const spots = bars.flatMap((b, k) => [...new Set(b.voices.flatMap((v) => (v.staff ? v.pieces.map((p) => p.at) : [])))].map((at) => ({ bar: k, at, abs: starts[k] + at })).concat({ bar: k, at: b.length, abs: starts[k] + b.length })).sort((a, b) => a.abs - b.abs);
+  let down = false, last = -Infinity, lift: { cue: Cue; bar: number } | undefined;
+  for (const m of [...marks].sort((a, b) => a.time - b.time)) {
+    const t = place(m.time), open = spots.filter((s) => (down ? s.abs > last : s.abs >= last));
+    if (!open.length || (m.kind === 'up' && !down)) continue;
+    // A lift on a bar line is written before it, everything else after.
+    const s = open.reduce((x, y) => { const d = Math.abs(y.abs - t) - Math.abs(x.abs - t); return d < 0 || (!d && y.bar > x.bar && m.kind !== 'up') ? y : x; });
+    // Down again where it has just come up is one change.
+    if (!down && lift && s.abs === last) { bars[lift.bar].cues.splice(bars[lift.bar].cues.indexOf(lift.cue), 1); bars[s.bar].cues.push({ at: s.at, pedal: 'change' }); down = true; continue; }
+    const cue: Cue = { at: s.at, pedal: m.kind === 'up' ? 'stop' : down ? 'change' : 'start' };
+    bars[s.bar].cues.push(cue);
+    down = m.kind !== 'up'; last = s.abs; lift = down ? undefined : { cue, bar: s.bar };
+  }
+  const end = bars[bars.length - 1];
+  if (down && last < starts[bars.length - 1] + end.length) end.cues.push({ at: end.length, pedal: 'stop' });
+}
+
 /** What the player chose, or the level of the recording, from which loudness marks are worked out. Without either, there are none. */
-export interface Choices { keys?: number | KeyMark[]; loud?: LoudMark[]; level?: number[]; /** How loud the piano was measured to be, if it was. */ touch?: Touch }
+export interface Choices { keys?: number | KeyMark[]; loud?: LoudMark[]; level?: number[]; /** How loud the piano was measured to be, if it was. */ touch?: Touch; /** Pedal marks the player chose, or none at all. */ pedal?: PedalMark[] }
 /** Turns played notes and their rhythm into a piano score on two staves. */
-export function writeScore({ notes, pedals }: Transcription, r: Rhythm, { keys: chosen, loud: marks, level, touch }: Choices = {}): Score {
+export function writeScore({ notes, pedals }: Transcription, r: Rhythm, { keys: chosen, loud: marks, level, touch, pedal: feet }: Choices = {}): Score {
   const per = r.beatsPerBar * BEAT, lead = r.firstDownbeat * BEAT, tick = snap(r.position, r.compound), compound = !!r.compound;
   // What counts as a gap between notes is judged in quarters, and lengths are rounded to those or, in 6/8, to eighths.
   const quarter = quarterOf(compound), even = compound ? 8 : BEAT;
@@ -274,7 +294,10 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, { keys: 
     loud = findMarks(struck);
   }
   putCues(bars, loud, notes.map((n) => n.start), tick, startOf, barOf);
-  return { keys: keys.map((k) => ({ time: k.bar ? timeAt(r, startOf(k.bar + from)) : 0, fifths: k.key.fifths })), loud, beatsPerBar: r.beatsPerBar, compound, bpm, bars, hands };
+  const pedal = feet ?? findPedalMarks(pedals, notes.map((n, i) => ({ time: n.start, beat: tick[i] % BEAT === 0 })));
+  const placeOf = (time: number) => { let near = -1; notes.forEach((n, i) => { if (Math.abs(n.start - time) < 0.06 && (near < 0 || Math.abs(n.start - time) < Math.abs(notes[near].start - time))) near = i; }); return near < 0 ? tickAt(r, time) : tick[near]; };
+  putPedal(bars, pedal, placeOf, bars.map((_, k) => startOf(k + from)));
+  return { keys: keys.map((k) => ({ time: k.bar ? timeAt(r, startOf(k.bar + from)) : 0, fifths: k.key.fifths })), loud, pedal, beatsPerBar: r.beatsPerBar, compound, bpm, bars, hands };
 }
 
 /** Where every note starts on the page. Ornaments have no place of their own. */

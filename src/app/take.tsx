@@ -13,6 +13,8 @@ import { pitchName } from '../notation/key';
 import { barOfNote } from './marks';
 import { toMusicXml } from '../notation/musicxml';
 import { writeScore } from '../notation/score';
+import { trueLoudness } from '../notation/dynamics';
+import { pressesOf } from '../notation/pedal';
 import { LARGE, Sheet, SMALL } from './sheet';
 import { drawBars, drawKeyboard, drawNotes, INK, layout, prepare, rangeOf } from './roll';
 import { clock, go, Icon, save } from './ui';
@@ -23,7 +25,7 @@ export function TakeScreen({ id }: { id: string }) {
   const [take, setTake] = useState<Take | null>(), [notesMode, setNotesMode] = useState(false), [playing, setPlaying] = useState(false), [shown, setShown] = useState(0), [problem, setProblem] = useState<string>();
   const [fixing, setFixing] = useState(false), [tab, setTab] = useState<'beat' | 'notes'>('beat'), [picked, setPicked] = useState<number>(), [beatBusy, setBeatBusy] = useState(false), [tapping, setTapping] = useState(false), [tapCount, setTapCount] = useState(0);
   const taps = useRef<number[]>([]), endTaps = useRef<(() => void) | undefined>(undefined);
-  const [view, setView] = useState<'sheet' | 'roll'>('sheet'), [zoom, setZoom] = useState(0.62), [making, setMaking] = useState(false), [undo, setUndo] = useState<Pick<Take, 'rhythm' | 'fifths' | 'loud' | 'result'>[]>([]);
+  const [view, setView] = useState<'sheet' | 'roll'>('sheet'), [zoom, setZoom] = useState(0.62), [making, setMaking] = useState(false), [undo, setUndo] = useState<Pick<Take, 'rhythm' | 'fifths' | 'loud' | 'pedal' | 'result'>[]>([]);
   const menu = useRef<HTMLDialogElement>(null), latest = useRef(take);
   latest.current = take;
   const canvas = useRef<HTMLCanvasElement>(null), player = useRef<Player | undefined>(undefined), pcm = useRef<Int16Array | undefined>(undefined), pos = useRef(0);
@@ -52,10 +54,10 @@ export function TakeScreen({ id }: { id: string }) {
   useEffect(() => { void getSetting<number>('zoom').then((z) => { if (z) setZoom(z); }); }, []);
   const resize = (z: number) => { const v = Math.min(LARGE, Math.max(SMALL, z)); setZoom(v); void setSetting('zoom', v); };
   /** Applies a correction to the beat, key or notes, and remembers what it replaced. */
-  const change = (c: Partial<Pick<Take, 'rhythm' | 'fifths' | 'loud' | 'result'>>) => {
+  const change = (c: Partial<Pick<Take, 'rhythm' | 'fifths' | 'loud' | 'pedal' | 'result'>>) => {
     // Read the take as it is now: working out the beat can finish after another change.
     const now = latest.current!, t = { ...now, ...c };
-    if (now.rhythm) setUndo((u) => [...u, { rhythm: now.rhythm, fifths: now.fifths, loud: now.loud, result: now.result }]);
+    if (now.rhythm) setUndo((u) => [...u, { rhythm: now.rhythm, fifths: now.fifths, loud: now.loud, pedal: now.pedal, result: now.result }]);
     latest.current = t; setTake(t); void saveTake(t);
   };
   // Loudness marks need the level of the recording, which older recordings have not been measured for.
@@ -91,13 +93,19 @@ export function TakeScreen({ id }: { id: string }) {
   /** Starts over from the audio, either once or listening closely. */
   const again = (closely: boolean) => {
     if (!confirm(`${closely ? 'Listen to this recording four times, for fewer mistakes? It takes about four times as long. Keep the app open.' : 'Write this recording down again from its audio?'} Your corrections to it will be replaced.`)) return;
-    const { result: _, rhythm: __, fifths: ___, loud: _____, tuning: ____, ...rest } = take!, t: Take = { ...rest, closely, status: 'recorded' };
+    const { result: _, rhythm: __, fifths: ___, loud: _____, pedal: ______, tuning: ____, ...rest } = take!, t: Take = { ...rest, closely, status: 'recorded' };
     menu.current?.close(); pause(); setNotesMode(false); setFixing(false); setPicked(undefined); setUndo([]); setProblem(undefined);
     void saveTake(t).then(() => setTake(t));
   };
   const result: Transcription | undefined = take?.result ?? running?.result;
+  // As it was played: how loud each note was judged from the recording too, and the pedal as the player put it right.
+  const sound = useMemo((): Transcription | undefined => {
+    if (!result) return undefined;
+    const loud = trueLoudness(result.notes, take?.level, take?.touch);
+    return { notes: result.notes.map((n, i) => ({ ...n, velocity: Math.round(loud[i]) })), pedals: take?.pedal ? pressesOf(take.pedal, take.seconds) : result.pedals };
+  }, [result, take?.level, take?.touch, take?.pedal, take?.seconds]);
   const score = useMemo(() => (take?.truth && take.result ? compare(take.truth, take.result.notes) : undefined), [take]);
-  const sheet = useMemo(() => (take?.rhythm && take.result ? writeScore(take.result, take.rhythm, { keys: take.fifths, ...(take.plain ? {} : { loud: take.loud, level: take.level, touch: take.touch }) }) : undefined), [take?.rhythm, take?.result, take?.fifths, take?.loud, take?.level, take?.touch, take?.plain]);
+  const sheet = useMemo(() => (take?.rhythm && take.result ? writeScore(take.result, take.rhythm, { keys: take.fifths, ...(take.plain ? {} : { loud: take.loud, level: take.level, touch: take.touch }), pedal: take.dry ? [] : take.pedal }) : undefined), [take?.rhythm, take?.result, take?.fifths, take?.loud, take?.level, take?.touch, take?.plain, take?.pedal, take?.dry]);
   const found = useMemo(() => (!fixing || tab !== 'beat' || !sheet ? undefined : take!.fifths === undefined ? sheet.keys : writeScore(take!.result!, take!.rhythm!).keys), [fixing, tab, sheet]);
   const xml = useMemo(() => (sheet ? toMusicXml(sheet, take!.title) : ''), [sheet, take?.title]);
   const missed = useMemo(() => (take?.truth && take.result ? take.truth.filter((p) => !take.result!.notes.some((n) => n.pitch === p.pitch && Math.abs(n.start - p.start) < 0.06)) : undefined), [take]);
@@ -133,7 +141,7 @@ export function TakeScreen({ id }: { id: string }) {
   const play = async (withNotes = notesMode) => {
     try {
       player.current ??= new Player();
-      if (withNotes) await player.current.playNotes(result!, pos.current);
+      if (withNotes) await player.current.playNotes(sound!, pos.current);
       else { pcm.current ??= await loadAudio(id); await player.current.playRecording(pcm.current, pos.current); }
       setPlaying(true); setProblem(undefined);
     } catch { setProblem('Playback could not start. Check the connection and try again.'); }
@@ -191,7 +199,7 @@ export function TakeScreen({ id }: { id: string }) {
             <button class="btn quiet strong" onClick={() => { setFixing(false); setPicked(undefined); }}>Done</button>
           </div>
           {tab === 'beat' ? <BeatTools notes={result!.notes} rhythm={take.rhythm} busy={beatBusy} fifths={take.fifths} found={found!} onKey={(fifths) => change({ fifths })} onChange={(rhythm) => change({ rhythm })} onTap={() => void startTapping()} onAuto={() => void work()} />
-            : <NoteTools notes={result!.notes} pedals={result!.pedals} score={sheet!} rhythm={take.rhythm} picked={picked} hand={picked === undefined ? 0 : sheet!.hands[picked]} name={picked === undefined ? '' : pitchName(result!.notes[picked].pitch, barOfNote(sheet!, picked).key)} onPick={pick} onEdit={edit} onKey={(fifths) => change({ fifths })} onLoud={take.plain ? undefined : (loud) => change({ loud })} />}
+            : <NoteTools notes={result!.notes} pedals={result!.pedals} score={sheet!} rhythm={take.rhythm} picked={picked} hand={picked === undefined ? 0 : sheet!.hands[picked]} name={picked === undefined ? '' : pitchName(result!.notes[picked].pitch, barOfNote(sheet!, picked).key)} onPick={pick} onEdit={edit} onKey={(fifths) => change({ fifths })} onLoud={take.plain ? undefined : (loud) => change({ loud })} onPedal={take.dry ? undefined : (pedal) => change({ pedal })} />}
         </section>}
         <div class="transport">
           <button class="go" aria-label={playing ? 'Pause' : 'Play'} onClick={() => (playing ? pause() : void play())}><Icon name={playing ? 'pause' : 'play'} /></button>
@@ -209,11 +217,12 @@ export function TakeScreen({ id }: { id: string }) {
           {result && <p class="small soft num">{result.notes.length} notes{take.closely && take.status === 'done' ? ', heard four times' : ''}{Math.abs(cents) >= 3 ? `, corrected for ${Math.abs(cents)} cents ${cents < 0 ? 'flat' : 'sharp'}${source === 'estimated' ? ' (judged from the music)' : ''}` : ''}</p>}
           {score && <p class="small warn">Simulated take: accuracy {f1(score).toFixed(0)}. Missed {score.played - score.correct} of {score.played} notes, added {score.written - score.correct}.</p>}
           {showSheet && <div class="row"><button class="btn" disabled={zoom <= SMALL} onClick={() => resize(zoom / 1.2)}>Smaller music</button><button class="btn" disabled={zoom >= LARGE} onClick={() => resize(zoom * 1.2)}>Larger music</button></div>}
-          {sheet && <button class="btn" onClick={() => { const t = { ...take, plain: !take.plain }; setTake(t); void saveTake(t); }}>{take.plain ? 'Show loudness marks' : 'Hide loudness marks'}</button>}
+          {sheet && <div class="row"><button class="btn" aria-label={`${take.plain ? 'Show' : 'Hide'} loudness marks`} onClick={() => { const t = { ...take, plain: !take.plain }; setTake(t); void saveTake(t); }}>{take.plain ? 'Show' : 'Hide'} loudness</button>
+            <button class="btn" aria-label={`${take.dry ? 'Show' : 'Hide'} pedal marks`} onClick={() => { const t = { ...take, dry: !take.dry }; setTake(t); void saveTake(t); }}>{take.dry ? 'Show' : 'Hide'} pedal</button></div>}
           <button class="btn main" disabled={!sheet || making} onClick={() => void savePdf()}>{making ? 'Making the PDF…' : 'Save sheet music as PDF'}</button>
           <button class="btn" disabled={!sheet} onClick={() => keep(new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml' }), `${name}.musicxml`)}>MusicXML, for notation apps</button>
-          <div class="row"><button class="btn" disabled={!take.rhythm} onClick={() => keep(new Blob([toBarMidi(result!, take.rhythm!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name} with bars.mid`)}>MIDI with bars</button>
-            <button class="btn" disabled={take.status !== 'done'} onClick={() => keep(new Blob([toMidi(result!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name}.mid`)}>MIDI as played</button></div>
+          <div class="row"><button class="btn" disabled={!take.rhythm} onClick={() => keep(new Blob([toBarMidi(sound!, take.rhythm!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name} with bars.mid`)}>MIDI with bars</button>
+            <button class="btn" disabled={take.status !== 'done'} onClick={() => keep(new Blob([toMidi(sound!, take.title) as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }), `${name}.mid`)}>MIDI as played</button></div>
           <button class="btn" disabled={take.status !== 'done' || beatBusy || making} onClick={() => again(true)}>Listen more closely</button>
           <div class="row"><button class="btn" onClick={() => void loadAudio(id).then((a) => keep(toWav(a, RATE), `${name}.wav`))}>Save audio</button>
             <button class="btn" disabled={take.status !== 'done' || beatBusy || making} onClick={() => again(false)}>Write it again</button></div>

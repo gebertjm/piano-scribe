@@ -8,14 +8,14 @@
 - Quick waltzes (around 170 quarters a minute) are often read at two thirds of their speed.
 - About one pause in five is still written as extra time, usually half a beat.
 - A move to the closest key, one sharp or flat away, usually keeps the old signature and gets accidentals instead. "From here", under Fix, Notes, sets a key by hand.
-- Pedal marks. The pedal is detected, but the sheet music does not show it.
+- The pedal: right 92% of the time on recordings of concert grands (MAESTRO) and on the digital piano that was tried, 84% on simulated pianos without any resonance. In broken chords it is often noticed a second late. Very quick changes are missed about one time in five. Recordings written down before this need "Write it again" for the better detection.
+- Pedal marks go under notes and rests of the lower staff only, so a lift during a held chord is written at its end.
 - Loudness marks are at most half a step off on average in simulation. A new texture, such as chords after a single line, can still earn a false mark. Unless loudness was calibrated, how far away the phone was cannot be told, so the middle of a piece comes out around mp or mf. Calibrated, a whole piece is about 5 steps of 127 off in simulation, against 12. This has not been tried on a real piano, and opened files do not use it.
-- The loudness in the MIDI files is as the transcriber heard it, without the level of the recording, so soft passages are too loud in them.
 - Tuning key by key. Calibration corrects the overall pitch only.
 - In thick chords about one note in ten is still missed or added after listening closely, mostly low notes: which of two beats a bass note belongs to, under the pedal.
 - A finger slip just before a chord pushes the chord off its beat. Deleting the slip and pressing Beat, Auto fixes it.
 - Test on an acoustic piano. One digital piano has been tried, recorded on a phone.
 - Arpeggios are written in even notes, and start on a beat after a pause. The bar line can still miss the start of a chord when the player lingers between them without a clear pause. "From here", under Fix, Notes, puts it right by hand.
 - In very fast arpeggios a low note next to the lowest one is missed now and then. The note before it is then written twice as long.
-- The end of the pedal is sometimes heard several seconds late, and the soft pedal is often reported where there is none, so it is left out of the MIDI files.
+- The soft pedal is often reported where there is none, so it is left out of the MIDI files.
 - A leaping melody with nothing in the left hand can have a low note given to the left hand.

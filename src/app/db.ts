@@ -4,6 +4,7 @@ import type { Touch } from '../calibration/touch';
 import type { Note, Transcription } from '../engine/types';
 import type { LoudMark } from '../notation/dynamics';
 import type { KeyMark } from '../notation/key';
+import type { PedalMark } from '../notation/pedal';
 import type { Rhythm } from '../timing/beats';
 
 export interface Take {
@@ -31,6 +32,10 @@ export interface Take {
   touch?: Touch;
   /** Loudness marks chosen by the player. */
   loud?: LoudMark[];
+  /** Pedal marks chosen by the player. */
+  pedal?: PedalMark[];
+  /** Leaves pedal marks out of the sheet music. */
+  dry?: boolean;
   /** Leaves loudness marks out of the sheet music. */
   plain?: boolean;
   /** For simulated takes: the notes that were really played. */

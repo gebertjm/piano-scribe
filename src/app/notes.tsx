@@ -4,8 +4,9 @@ import { BEAT, places, tickAt, timeAt, writeScore, written, type Score } from '.
 import { TICKS, type Rhythm } from '../timing/beats';
 import { LEVELS, type LoudMark } from '../notation/dynamics';
 import type { KeyMark } from '../notation/key';
+import type { PedalMark } from '../notation/pedal';
 import { KEYS, signature, Step } from './beat';
-import { barOfNote, keyFrom, loudFrom, markAt } from './marks';
+import { barOfNote, keyFrom, loudFrom, markAt, pedalAt, pedalFrom } from './marks';
 
 export interface Edited { notes: Note[]; rhythm: Rhythm; picked?: number }
 const LOWEST = 21, HIGHEST = 108;
@@ -135,7 +136,7 @@ export function neighbour(notes: Note[], rhythm: Rhythm, i: number | undefined, 
   return i === undefined ? order[0] : order[Math.min(order.length - 1, Math.max(0, order.indexOf(i) + by))];
 }
 
-export function NoteTools({ notes, pedals, rhythm, score, picked, hand, name, onPick, onEdit, onKey, onLoud }: { onKey(k: KeyMark[]): void; /** Not given while the marks are hidden. */ onLoud?: (m: LoudMark[]) => void; notes: Note[]; pedals: Pedal[]; rhythm: Rhythm; score: Score; picked?: number; hand: number; name: string; onPick(i: number): void; onEdit(e: Edited): void }) {
+export function NoteTools({ notes, pedals, rhythm, score, picked, hand, name, onPick, onEdit, onKey, onLoud, onPedal }: { /** Not given while the marks are hidden. */ onPedal?: (m: PedalMark[]) => void; onKey(k: KeyMark[]): void; /** Not given while the marks are hidden. */ onLoud?: (m: LoudMark[]) => void; notes: Note[]; pedals: Pedal[]; rhythm: Rhythm; score: Score; picked?: number; hand: number; name: string; onPick(i: number): void; onEdit(e: Edited): void }) {
   const none = picked === undefined, i = picked ?? 0, now = none ? undefined : written(score, i);
   const longer = useMemo(() => (now ? changeLength(notes, pedals, rhythm, score, i, 1) : undefined), [notes, score, picked]), shorter = useMemo(() => (now ? changeLength(notes, pedals, rhythm, score, i, -1) : undefined), [notes, score, picked]);
   const move = (by: 1 | -1) => { const e = moveNote(notes, pedals, rhythm, score, i, by); if (e) onEdit(e); };
@@ -161,7 +162,12 @@ export function NoteTools({ notes, pedals, rhythm, score, picked, hand, name, on
             <option value="up">Getting louder</option><option value="down">Getting softer</option>
           </select>}
         </div>
-        <button class="btn" onClick={() => setRest(false)}>Back to one note</button>
+        <div class="row tight">
+          {onPedal && <select aria-label="Pedal here" value={pedalAt(score, notes, i)?.kind ?? 'none'} onChange={(e) => { const v = e.currentTarget.value; onPedal(pedalFrom(score, notes, i, v === 'none' ? undefined : v as PedalMark['kind'])); }}>
+            <option value="none">Pedal: no mark</option><option value="down">Pedal: down</option><option value="change">Pedal: change</option><option value="up">Pedal: up</option>
+          </select>}
+          <button class="btn" onClick={() => setRest(false)}>Back to one note</button>
+        </div>
       </>
     );
   }

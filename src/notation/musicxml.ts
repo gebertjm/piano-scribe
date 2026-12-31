@@ -27,8 +27,8 @@ function groups(pieces: Piece[], want: (p: Piece) => boolean, halves: boolean): 
   return out;
 }
 
-/** Loudness marks go between the staves. */
-const cueXml = (c: Cue): string => `<direction placement="below"><direction-type>${c.level !== undefined ? `<dynamics><${LEVELS[c.level]}/></dynamics>` : `<wedge type="${c.stop ? 'stop' : c.swell === 1 ? 'crescendo' : 'diminuendo'}" number="1"/>`}</direction-type><staff>1</staff></direction>`;
+/** Loudness marks go between the staves, pedal marks under both. */
+const cueXml = (c: Cue): string => c.pedal ? `<direction placement="below"><direction-type><pedal type="${c.pedal}" line="yes" sign="no"/></direction-type><staff>2</staff></direction>` : `<direction placement="below"><direction-type>${c.level !== undefined ? `<dynamics><${LEVELS[c.level]}/></dynamics>` : `<wedge type="${c.stop ? 'stop' : c.swell === 1 ? 'crescendo' : 'diminuendo'}" number="1"/>`}</direction-type><staff>1</staff></direction>`;
 
 function voiceXml(v: Voice, bar: Bar, two: boolean, compound: boolean, cues: Map<number, string>): string {
   const { pieces } = v, TYPE = compound ? COMPOUND : TYPES, tuplet = new Map<number, string>(), beams = new Map<number, string>();

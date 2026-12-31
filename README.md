@@ -10,7 +10,8 @@ An installable web app that listens to an acoustic piano through a phone's micro
 - Lets the player fix single notes in the sheet music: pitch, length, beat, hand, adding and deleting, with undo. Everything from a note on can be moved to another beat or bar line, without changing how it sounds.
 - Finds beats and bars in unevenly timed playing. The player can correct them, or tap the beat while listening back.
 - Recognises 6/8, 9/8 and 12/8 as well as 2/4, 3/4 and 4/4. The time signature can be changed with one tap.
-- Writes sheet music for both hands, with key signatures, voices, ties and loudness marks. A change of key gets a new signature. Loudness is judged from the notes and from the level of the recording together, and shown as pp to ff and hairpins. Calibration can measure how loud the piano is from where the phone sits, with three keys played softly, normally and loudly. Arpeggios that pass from hand to hand are shared out, about an octave each, and a staff changes clef while it stays low or high. It follows playback, and saves as PDF or MusicXML.
+- Writes sheet music for both hands, with key signatures, voices, ties and loudness marks. A change of key gets a new signature. Loudness is judged from the notes and from the level of the recording together, and shown as pp to ff and hairpins. Calibration can measure how loud the piano is from where the phone sits, with three keys played softly, normally and loudly.
+- Writes the sustain pedal under the staves. Where the network is unsure of it, as on many digital pianos, whether notes ring on over later ones decides. Arpeggios that pass from hand to hand are shared out, about an octave each, and a staff changes clef while it stays low or high. It follows playback, and saves as PDF or MusicXML.
 - Plays back the recording or the written notes, and exports WAV and MIDI (as played, or with bars for notation apps).
 - Can write an older recording down again from its audio, after the app has improved.
 - Looks at every note a second time before writing it. A small network, trained on simulated playing, tells keys that were struck from keys only ringing on and from echoes an octave up (`src/engine/checker.ts`; rebuilt with `bench/practice.ts` and `bench/train-checker.py`).
@@ -57,5 +58,5 @@ A Worker with static assets, set up by `wrangler.jsonc`. In Cloudflare: Workers 
 - `tools` exports and compresses the model (only needed to change it)
 
 ## Credits
-- Transkun piano transcription model by Yujia Yan, MIT (`public/licenses/transkun.txt`). Trained on the MAESTRO dataset, which is licensed for non-commercial use (CC BY-NC-SA 4.0): take advice before selling anything built on it.
+- Transkun piano transcription model by Yujia Yan, MIT (`public/licenses/transkun.txt`). Trained on the MAESTRO dataset, which is licensed for non-commercial use (CC BY-NC-SA 4.0). A few weights for hearing the pedal were fitted on excerpts of it too: take advice before selling anything built on it.
 - Salamander Grand Piano samples by Alexander Holm, from the Tone.js audio collection. Check the current license terms before publishing.
