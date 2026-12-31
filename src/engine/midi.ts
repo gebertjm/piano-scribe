@@ -11,10 +11,8 @@ export function toMidi({ notes, pedals }: Transcription, title: string): Uint8Ar
     const on = at(n.start), off = Math.max(on + 1, at(n.end));
     ev.push({ t: on, order: 2, bytes: [0x90, n.pitch, Math.min(127, Math.max(1, n.velocity))] }, { t: off, order: 0, bytes: [0x80, n.pitch, 0] });
   }
-  for (const p of pedals) {
-    const cc = p.kind === 'sustain' ? 64 : 67;
-    ev.push({ t: at(p.start), order: 1, bytes: [0xb0, cc, 127] }, { t: Math.max(at(p.start) + 1, at(p.end)), order: 1, bytes: [0xb0, cc, 0] });
-  }
+  // Not the soft pedal: it is often heard where there is none.
+  for (const p of pedals) if (p.kind === 'sustain') ev.push({ t: at(p.start), order: 1, bytes: [0xb0, 64, 127] }, { t: Math.max(at(p.start) + 1, at(p.end)), order: 1, bytes: [0xb0, 64, 0] });
   const tempo = Math.round(60e6 / BPM);
   return track(ev, title, [0, 0xff, 0x51, 3, tempo >> 16, (tempo >> 8) & 255, tempo & 255]);
 }

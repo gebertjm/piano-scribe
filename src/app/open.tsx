@@ -4,7 +4,7 @@ import { saveAudio, saveTake } from './db';
 import { currentPiano } from './main';
 import { go } from './ui';
 
-/** Safari opens the microphone the way a video call does, and a page cannot change that. */
+/** Safari opens the microphone the way a video call does. Demanding no echo cancellation gets around the filter, as far as is known (audio.ts). */
 export const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 /** Turns a sound file into a recording of its own, ready to be written down. Gives its id. */
