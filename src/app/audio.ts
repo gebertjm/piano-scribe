@@ -3,12 +3,12 @@ import { RATE, type Note, type Transcription } from '../engine/types';
 
 export interface Mic { onBlock?: (pcm: Int16Array) => void; analyser: AnalyserNode; label: string; processed: boolean; close(): void }
 
-/** Opens the microphone with every speech filter off: they fade out held piano notes. */
+/** Opens the microphone with every speech filter off: they fade out held piano notes, or remove the piano altogether. */
 export async function openMic(): Promise<Mic> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('This page cannot use the microphone. It has to be opened over https.');
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, voiceIsolation: false, channelCount: 1 } as MediaTrackConstraints });
   } catch (e) {
     throw new Error((e as DOMException).name === 'NotAllowedError' ? 'Microphone access is blocked. Allow it in the site settings, then try again.' : 'No microphone was found.');
   }

@@ -5,6 +5,7 @@ import { levelDb, openMic, type Mic } from './audio';
 import { saveAudio, saveTake, type Take } from './db';
 import { job, startJob, type Feed } from './jobs';
 import { currentPiano } from './main';
+import { NoPiano } from './open';
 import { drawKeyboard, drawNotes, INK, layout, prepare } from './roll';
 import { clock, go, Icon, when } from './ui';
 
@@ -101,6 +102,8 @@ export function Record() {
     return () => void finish();
   }, []);
 
+  // Judged only once there has been time to play something.
+  const silent = live && (job.value?.processed ?? 0) >= 12 && (job.value?.result?.notes.length ?? 0) < 3;
   const j = job.value, meter = Math.min(1, Math.max(0, (level + 60) / 55));
   return (
     <main class="screen full">
@@ -109,6 +112,7 @@ export function Record() {
         <p class="clock num" role="timer">{clock(secs)}</p>
         <div class={`meter ${clip ? 'hot' : ''}`} aria-hidden="true"><i style={{ transform: `scaleX(${meter})` }} /></div>
         <p class="small soft num">{clip ? 'Too loud for the microphone. Move the phone further away.' : j?.error ? `Still recording, but writing down stopped: ${j.error}` : j?.processed ? `Written down to ${clock(j.processed)}` : 'Notes appear about 15 seconds behind you.'}</p>
+        {silent && !error && <NoPiano live />}
       </div>
       {error ? <div class="screen"><p class="note bad" role="alert">{error}</p></div> : <div class="stage"><canvas ref={canvas} aria-label="Notes as they are heard" /></div>}
       <div class="under">{error && !live ? <button class="btn" onClick={() => go('/')}>Back to recordings</button> : <button class="btn main" disabled={!live} onClick={() => void stop.current?.()}>Stop</button>}</div>

@@ -5,6 +5,7 @@ import { describeTuning, type PianoProfile } from '../calibration/profile';
 import { Calibrate } from './calibrate';
 import { getSetting, listPianos, listTakes, setSetting, type Take } from './db';
 import { finished, job } from './jobs';
+import { APPLE, OpenSound } from './open';
 import { PhoneTest } from './phonetest';
 import { Record } from './record';
 import { drawNotes, layout, prepare, rangeOf } from './roll';
@@ -35,7 +36,7 @@ function Thumb({ take }: { take: Take }) {
 }
 
 function Home() {
-  const [takes, setTakes] = useState<Take[]>(), [pianos, setPianos] = useState<PianoProfile[]>([]), [piano, setPiano] = useState<PianoProfile>();
+  const [takes, setTakes] = useState<Take[]>(), [pianos, setPianos] = useState<PianoProfile[]>([]), [piano, setPiano] = useState<PianoProfile>(), [problem, setProblem] = useState<string>();
   useEffect(() => { void listTakes().then(setTakes); }, [finished.value]);
   useEffect(() => { void listPianos().then(setPianos); void currentPiano().then(setPiano); }, []);
   const choose = async (id: string) => { await setSetting('piano', id); setPiano(await currentPiano()); };
@@ -64,9 +65,10 @@ function Home() {
           <li key={t.id}><button onClick={() => go(`/take/${t.id}`)}><strong>{t.title}</strong><Thumb take={t} /><span class="small soft num">{t.status === 'recording' ? '' : `${clock(t.seconds)} · `}{status(t)}</span></button></li>
         ))}</ul>
       ) : (
-        <div class="empty"><h2>Nothing recorded yet</h2><p class="soft">Put the phone near the piano, press Record and play. No piano nearby? The phone test in Settings can play a simulated one.</p></div>
+        <div class="empty"><h2>Nothing recorded yet</h2><p class="soft">Put the phone near the piano, press Record and play. {APPLE ? 'If the piano does not come through, record it in Voice Memos and open the file here.' : 'No piano nearby? The phone test in Settings can play a simulated one.'}</p></div>
       ))}
-      <div class="dock"><button class="btn main" onClick={() => go('/record')}>Record</button></div>
+      {problem && <p class="note bad" role="alert">{problem}</p>}
+      <div class="dock"><OpenSound onError={setProblem} /><button class="btn main" onClick={() => go('/record')}>Record</button></div>
     </main>
   );
 }

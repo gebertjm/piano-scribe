@@ -5,6 +5,7 @@ import type { Rhythm } from '../timing/beats';
 import { compare, f1 } from '../sim/score';
 import { Player } from './audio';
 import { BeatTools, readRhythm } from './beat';
+import { NoPiano } from './open';
 import { NoteTools, type Edited } from './notes';
 import { deleteTake, getSetting, getTake, listPianos, loadAudio, saveTake, setSetting, type Take } from './db';
 import { finished, job, resume } from './jobs';
@@ -162,6 +163,7 @@ export function TakeScreen({ id }: { id: string }) {
         <button class="icon" aria-label="Save and more" aria-haspopup="dialog" style="margin-left:0" onClick={() => menu.current?.showModal()}><Icon name="more" /></button>
       </header>
       {status && <div class="status small soft num">{status}</div>}
+      {take.status === 'done' && take.result!.notes.length < 3 && !undo.length && <div class="status"><NoPiano /></div>}
       {showSheet ? <Sheet xml={xml} score={sheet} rhythm={take.rhythm!} zoom={zoom} onZoom={resize} pos={pos} playing={playing} onSeek={jump} picking={fixing && tab === 'notes'} picked={picked} onPick={pick} /> : <div class="stage"
         onPointerDown={(e) => { if (tapping) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { y: e.clientY, t: pos.current, was: playing }; if (playing) pause(); }}
         onPointerMove={(e) => { const d = drag.current; if (d) seek(d.t + ((e.clientY - d.y) / (e.currentTarget.clientHeight - 96)) * AHEAD); }}
