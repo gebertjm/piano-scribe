@@ -8,7 +8,7 @@
 - Quick waltzes (around 170 quarters a minute) are often read at two thirds of their speed.
 - About one pause in five is still written as extra time, usually half a beat.
 - A move to the closest key, one sharp or flat away, usually keeps the old signature and gets accidentals instead. "From here", under Fix, Notes, sets a key by hand.
-- The pedal: right 92% of the time on recordings of concert grands (MAESTRO) and on the digital piano that was tried, 84% on simulated pianos without any resonance. In broken chords it is often noticed a second late. Very quick changes are missed about one time in five. Recordings written down before this need "Write it again" for the better detection.
+- The pedal: right 91% of the time on recordings of concert grands (MAESTRO), 93% on one recording of a digital piano, and 84% on simulated pianos without any resonance. A press in broken chords can be a second or so early or late. Very quick changes are missed about one time in five. Recordings written down before this need "Write it again" for the better detection.
 - Pedal marks go under notes and rests of the lower staff only, so a lift during a held chord is written at its end.
 - Loudness marks are at most half a step off on average in simulation. A new texture, such as chords after a single line, can still earn a false mark. Unless loudness was calibrated, how far away the phone was cannot be told, so the middle of a piece comes out around mp or mf. Calibrated, a whole piece is about 5 steps of 127 off in simulation, against 12. This has not been tried on a real piano, and opened files do not use it.
 - Tuning key by key. Calibration corrects the overall pitch only.

@@ -29,9 +29,14 @@ describe('hearing the pedal', () => {
     expect([11, 13, 15].map((t) => down(p, t))).toEqual([true, true, true]);
   });
   test('where the network is sure, it is believed, but not in silence', () => {
-    const p = findPedal({ step, plain: flat(0.995), keen: flat(0.999) }, notes, [[0, 20]], level);
-    expect([2, 6, 11, 15].every((t) => down(p, t))).toBe(true);
+    const p = findPedal({ step, plain: flat(0.995), keen: flat(0.999) }, notes.slice(0, 32), [[0, 20]], level);
+    expect([2, 4, 6].every((t) => down(p, t))).toBe(true);
     expect([0.4, 19].some((t) => down(p, t))).toBe(false);
+  });
+  test('where the pedal shows in the notes of a piano, they overrule even a sure network', () => {
+    const p = findPedal({ step, plain: flat(0.995), keen: flat(0.999) }, notes, [[0, 20]], level);
+    expect([2, 4, 6].some((t) => down(p, t))).toBe(false);
+    expect([11, 13, 15].every((t) => down(p, t))).toBe(true);
   });
   test('nothing played, no pedal', () => expect(findPedal({ step, plain: flat(0.9), keen: flat(0.9) }, [], [[0, 5]], level)).toEqual([]));
 });

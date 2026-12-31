@@ -26,6 +26,14 @@ export interface PedalTrack { step: number; plain: Float64Array; keen: Float64Ar
 
 /** How notes and belief together speak for the pedal. Fitted to simulated pianos that do not resonate, and to recordings of real ones from MAESTRO. */
 const SAYS = { base: -3.71, belief: 0.147, keen: 1.74, nearby: 0.462, around: 1.104, ring: 0.259, many: 1.597, held: 0.259, reach: 0.081 };
+/** The same for a piano whose notes show the pedal, fitted to the simulated ones alone. */
+const SHOWS: typeof SAYS = { base: -3.92, belief: 0.12, keen: 0.53, nearby: 1.15, around: -0.5, ring: 0.1, many: 3.21, held: 0.91, reach: 0.03 };
+/**
+ * On some pianos, notes held by the pedal are heard to pile up. If they do in at least `some` of the busy moments when the network is certain of the pedal,
+ * and fully if in `most`, then busy moments when they do not are without it, whatever the network says. `busy` is in strikes a second,
+ * `dry` and `piled` are how many notes ring on, and `own` is what the network's presses are then worth.
+ */
+const SHOWN = { certain: 0.9, busy: 1.5, some: 0.28, most: 0.42, least: 60, strikes: 1.3, dry: 0.3, piled: 1, own: 0.2 };
 /** Belief at which the network is taken at its word (log odds), what its own presses are worth, the price of a change, how much of it is asked where the network has one too, and the shortest press that counts, in seconds, and how far up from the quietest to the usual loudness silence reaches. A lift of the network's up to `lift` seconds is kept where its belief drops below `doubt`. */
 const RULE = { sure: 3.9, own: 0.75, change: 4, shared: 0.2, press: 0.12, silence: 0.21, lift: 0.5, doubt: 0.8 };
 
@@ -38,7 +46,7 @@ function around(x: Float64Array, k: number): Float64Array {
 
 /**
  * When the sustain pedal was down. A piano whose strings do not ring along, as many digital ones, leaves the network unsure.
- * There, notes that sound on while later ones are struck speak for the pedal, and notes that stop as the next begins against it.
+ * Some even make it certain of a pedal that is not there. On those, notes that sound on while later ones are struck speak for the pedal, and notes that stop as the next begins against it.
  * Nor is there a pedal to write where nothing sounds, for which `level` is how loud the recording is over time.
  */
 export function findPedal({ step, plain, keen }: PedalTrack, notes: Note[], presses: Span[], level: number[]): Span[] {
@@ -57,6 +65,13 @@ export function findPedal({ step, plain, keen }: PedalTrack, notes: Note[], pres
   for (const [a, b] of presses) own.fill(1, frame(a), frame(b));
   const wide = (s: number) => Math.floor(s / step), nearby = around(plain, wide(0.6)), long = around(plain, wide(2)), many = around(sounding.map((n) => Number(n >= 3)), wide(2));
   const ranked = [...level].sort((a, b) => a - b), floor = ranked[Math.floor(ranked.length * 0.02)], silent = floor + RULE.silence * (ranked[Math.floor(ranked.length * 0.8)] - floor);
+  // Whether the pedal shows in the notes of this piano at all.
+  const struck = new Float64Array(N);
+  for (const n of sorted) struck[Math.min(N - 1, frame(n.start))]++;
+  const rate = around(struck, wide(1)).map((x) => x / step), piling = around(ring.map((x) => Math.min(x, 4)), wide(0.5));
+  let certain = 0, piled = 0;
+  for (let i = 0; i < N; i++) if (nearby[i] > SHOWN.certain && rate[i] > SHOWN.busy) { certain++; if (piling[i] >= 1) piled++; }
+  const shown = certain > SHOWN.least ? Math.min(1, Math.max(0, (piled / certain - SHOWN.some) / (SHOWN.most - SHOWN.some))) : 0;
   const change = new Float64Array(N).fill(RULE.change);
   for (let i = 1; i < N; i++) if (own[i] !== own[i - 1]) for (let k = Math.max(0, i - 1); k < Math.min(N, i + 2); k++) change[k] = RULE.change * RULE.shared;
   // The cheapest story of presses and lifts that fits what every moment says.
@@ -66,8 +81,12 @@ export function findPedal({ step, plain, keen }: PedalTrack, notes: Note[], pres
     while (j < sorted.length && sorted[j].start <= i * step) j++;
     const lately = through.slice(Math.max(0, j - 6), j + 6), held = lately.reduce((x, y) => x + Math.min(y, 6), 0) / lately.length;
     const odds = Math.max(-5, Math.min(5, Math.log(plain[i] + 1e-6) - Math.log(1 - plain[i] + 1e-6)));
-    let y = Math.abs(odds) >= RULE.sure ? odds : Math.max(-4.6, Math.min(4.6, SAYS.base + SAYS.belief * odds + SAYS.keen * keen[i] + SAYS.nearby * nearby[i] + SAYS.around * long[i] + SAYS.ring * Math.min(ring[i], 4) + SAYS.many * many[i] + SAYS.held * held + SAYS.reach * reach[i]));
-    y += own[i] ? RULE.own : -RULE.own;
+    const say = (w: typeof SAYS) => Math.max(-4.6, Math.min(4.6, w.base + w.belief * odds + w.keen * keen[i] + w.nearby * nearby[i] + w.around * long[i] + w.ring * Math.min(ring[i], 4) + w.many * many[i] + w.held * held + w.reach * reach[i]));
+    const sure = Math.abs(odds) >= RULE.sure, denied = odds > 0 ? piling[i] < SHOWN.dry && rate[i] > SHOWN.strikes : piling[i] > SHOWN.piled;
+    let y = sure ? odds : say(SAYS);
+    if (shown && (!sure || denied)) y = (1 - shown) * y + shown * say(SHOWS);
+    const worth = RULE.own + (SHOWN.own - RULE.own) * shown;
+    y += own[i] ? worth : -worth;
     if (!sounding[i] && level[Math.min(level.length - 1, Math.round((i * step) / LEVEL_STEP))] < silent) y = -6;
     const u = down - change[i], d = up - change[i];
     from[0][i] = Number(up < u); from[1][i] = Number(down >= d);
