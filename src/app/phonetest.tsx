@@ -22,7 +22,7 @@ async function measure(gpu: boolean, pcm: Int16Array): Promise<Speed> {
     await e.load(gpu);
     const st = e.state.value, runs = await new Promise<Progress[]>((ok, no) => {
       const all: Progress[] = [];
-      e.begin('speed', 0, (p) => { if (p.segmentMs) all.push(p); if (p.final) ok(all); }, (m) => no(new Error(m)));
+      e.begin('speed', { overall: 0, keys: [] }, (p) => { if (p.segmentMs) all.push(p); if (p.final) ok(all); }, (m) => no(new Error(m)));
       e.audio('speed', pcm); e.end('speed');
     });
     const last = runs[runs.length - 1], full = runs.slice(1), ms = full.reduce((n, r) => n + r.segmentMs, 0) / full.length, t = last.timings, n = runs.length;

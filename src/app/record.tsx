@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { hz } from '../calibration/pitch';
+import { tuningOf } from '../calibration/profile';
 import { RATE } from '../engine/types';
 import { levelDb, openMic, type Mic } from './audio';
 import { saveAudio, saveTake, type Take } from './db';
@@ -56,7 +57,7 @@ export function Record() {
       await saveTake(take);
       void navigator.storage?.persist?.();
       void holdScreen(); document.addEventListener('visibilitychange', holdScreen);
-      feed = startJob(id, piano?.offset);
+      feed = startJob(id, piano && tuningOf(piano));
       mic.onBlock = (pcm) => {
         count += pcm.length; pending.push(pcm); feed!.push(pcm);
         if (pending.length >= 10) void flush().catch(() => setError('The phone is out of storage. Stop now to keep what was recorded.'));

@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import { getSetting, setSetting } from './db';
-import type { FromEngine, Progress, ToEngine } from './protocol';
+import type { FromEngine, Progress, ToEngine, Tuning } from './protocol';
 
 export type EngineState = { status: 'idle' } | { status: 'loading'; fraction: number } | { status: 'ready'; threads: number; gpu: boolean } | { status: 'error'; message: string };
 
@@ -33,7 +33,7 @@ export class Engine {
       this.send({ type: 'load', gpu, threads: Math.min(4, navigator.hardwareConcurrency || 1) });
     });
   }
-  begin(id: string, tuning: number | undefined, progress: (p: Progress) => void, fail: (message: string) => void = () => {}, closely = false): void {
+  begin(id: string, tuning: Tuning | undefined, progress: (p: Progress) => void, fail: (message: string) => void = () => {}, closely = false): void {
     this.listeners.set(id, { progress, fail });
     this.send({ type: 'begin', id, tuning, closely });
   }

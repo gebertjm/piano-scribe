@@ -1,9 +1,12 @@
 import type { Timings } from '../engine/transcriber';
 import type { Transcription } from '../engine/types';
 
+/** The measured tuning of a piano: overall, and how far each key is from that, in cents. */
+export interface Tuning { overall: number; keys: number[] }
+
 export type ToEngine =
   | { type: 'load'; gpu: boolean; threads: number }
-  | { type: 'begin'; id: string; tuning?: number; closely?: boolean }
+  | { type: 'begin'; id: string; tuning?: Tuning; closely?: boolean }
   | { type: 'audio'; id: string; pcm: Int16Array }
   | { type: 'end'; id: string }
   | { type: 'cancel'; id: string };

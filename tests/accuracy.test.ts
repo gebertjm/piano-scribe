@@ -16,6 +16,16 @@ test('the shipped network copes with a flat, uneven piano in a live room', async
   expect(f1(score)).toBeGreaterThan(92);
 }, 60000);
 
+test('keys far from the rest of the piano are heard once their tuning is known', async () => {
+  const { checker, frontend, nets } = await loadEngine(), samples = await loadSamples();
+  const played = perform(composePiece(24, 7), 24), stray = detune({ offset: 0, uneven: 0 }, 1).map((_, k) => (k % 4 === 1 ? 35 : k % 4 === 3 ? -35 : 0));
+  const audio = new MemorySource(phoneRecording(renderPiano(played, samples, stray), ROOMS.typical, 2));
+  const missed = async (cents?: (k: number) => number) => { const s = compare(played, (await transcribe(frontend, nets, audio, { checker, cents })).notes); return s.played - s.correct; };
+  const before = await missed(), after = await missed((k) => stray[k] ?? 0);
+  expect(before).toBeGreaterThan(5);
+  expect(after).toBeLessThan(before * 0.6);
+}, 60000);
+
 test('a loudness no key can make is not a note, and does not cut short the note before it', async () => {
   const { frontend, nets } = await loadEngine(), t = new Transcriber(frontend, nets);
   const e = (start: number, end: number, velocity: number) => ({ start, end, velocity, pitch: 38, hasOnset: true, hasOffset: true });

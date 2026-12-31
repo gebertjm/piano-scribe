@@ -2,7 +2,7 @@ import { signal } from '@preact/signals';
 import type { Transcription } from '../engine/types';
 import { getTake, loadAudio, saveTake, type Take } from './db';
 import { engine, ensureEngine } from './engine';
-import type { Progress } from './protocol';
+import type { Progress, Tuning } from './protocol';
 
 export interface Job { takeId: string; processed: number; result?: Transcription; tuning?: { cents: number; source: 'piano' | 'estimated' }; error?: string; segments: Progress[] }
 
@@ -13,7 +13,7 @@ export const finished = signal(0);
 export interface Feed { push(pcm: Int16Array): void; end(): void }
 
 /** Starts writing down a take. Audio may keep arriving, and may arrive before the transcriber has loaded. */
-export function startJob(takeId: string, tuning: number | undefined, closely = false): Feed {
+export function startJob(takeId: string, tuning: Tuning | undefined, closely = false): Feed {
   const old = job.value;
   if (old) engine.cancel(old.takeId);
   job.value = { takeId, processed: 0, segments: [] };
@@ -49,7 +49,7 @@ async function update(p: Progress, calibrated: boolean): Promise<void> {
   finished.value++;
 }
 
-export async function resume(take: Take, tuning: number | undefined): Promise<void> {
+export async function resume(take: Take, tuning: Tuning | undefined): Promise<void> {
   const feed = startJob(take.id, tuning, take.closely);
   feed.push(await loadAudio(take.id));
   feed.end();

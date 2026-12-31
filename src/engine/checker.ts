@@ -31,12 +31,12 @@ export function surroundings(notes: Proposal[]): Float32Array[] {
   });
 }
 
-/** Everything the checker looks at, one row of numbers for each note. `seen` holds the network's view of them, one after another. */
-export function describe(notes: Proposal[], seen: Float32Array, audio: AudioSource): Float32Array {
+/** Everything the checker looks at, one row of numbers for each note. `seen` holds the network's view of them, one after another, and `cents` how far each key is from the overall tuning. */
+export function describe(notes: Proposal[], seen: Float32Array, audio: AudioSource, cents: (key: number) => number = () => 0): Float32Array {
   const out = new Float32Array(notes.length * TOTAL), sound = new Evidence(audio);
   surroundings(notes).forEach((around, i) => {
     out.set(seen.subarray(i * SEEN, (i + 1) * SEEN), i * TOTAL);
-    sound.of(notes[i].start, notes[i].pitch, out, i * TOTAL + SEEN);
+    sound.of(notes[i].start, notes[i].pitch + cents(notes[i].pitch) / 100, out, i * TOTAL + SEEN);
     out.set(around, i * TOTAL + SEEN + EVIDENCE);
   });
   return out;
@@ -58,8 +58,8 @@ export class Checker {
   }
 
   /** How likely each note was really struck, from 0 to 1. */
-  judge(notes: Proposal[], seen: Float32Array, audio: AudioSource): number[] {
-    const { hidden: H, w } = this, x = describe(notes, seen, audio), h = new Float32Array(H);
+  judge(notes: Proposal[], seen: Float32Array, audio: AudioSource, cents?: (key: number) => number): number[] {
+    const { hidden: H, w } = this, x = describe(notes, seen, audio, cents), h = new Float32Array(H);
     const scale = TOTAL, direct = TOTAL * 2, inner = TOTAL * 3, offset = inner + TOTAL * H, outer = offset + H, bias = outer + H;
     return notes.map((_, i) => {
       let s = w[bias];

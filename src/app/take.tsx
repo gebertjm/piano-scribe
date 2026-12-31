@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { tuningOf } from '../calibration/profile';
 import { RATE, type Transcription } from '../engine/types';
 import { toBarMidi, toMidi, toWav } from '../engine/midi';
 import { compare, f1 } from '../sim/score';
@@ -89,7 +90,7 @@ export function TakeScreen({ id }: { id: string }) {
     else void work(t);
   };
   endTaps.current = tapping ? () => stopTapping(true) : undefined;
-  const write = async (t: Take) => resume(t, t.pianoId ? (await listPianos()).find((p) => p.id === t.pianoId)?.offset : undefined);
+  const write = async (t: Take) => { const p = t.pianoId ? (await listPianos()).find((x) => x.id === t.pianoId) : undefined; return resume(t, p && tuningOf(p)); };
   /** Starts over from the audio, either once or listening closely. */
   const again = (closely: boolean) => {
     if (!confirm(`${closely ? 'Listen to this recording four times, for fewer mistakes? It takes about four times as long. Keep the app open.' : 'Write this recording down again from its audio?'} Your corrections to it will be replaced.`)) return;

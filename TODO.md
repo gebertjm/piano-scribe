@@ -12,7 +12,7 @@
 - The pedal: right 91% of the time on recordings of concert grands (MAESTRO), 93% on one recording of a digital piano, and 84% on simulated pianos without any resonance. A press in broken chords can be a second or so early or late. Very quick changes are missed about one time in five. Recordings written down before this need "Write it again" for the better detection.
 - Pedal marks go under notes and rests of the lower staff only, so a lift during a held chord is written at its end.
 - Loudness marks are at most half a step off on average in simulation. A new texture, such as chords after a single line, can still earn a false mark. Unless loudness was calibrated, how far away the phone was cannot be told, so the middle of a piece comes out around mp or mf. Calibrated, a whole piece is about 5 steps of 127 off in simulation, against 12. This has not been tried on a real piano, and opened files do not use it.
-- Tuning key by key. Calibration corrects the overall pitch only.
+- Uneven tuning: each key is corrected for, which wins back about a quarter to two fifths of the notes lost on an uneven piano in simulation. A key 30 cents or more from the rest still loses many. The three strings of one key being out with each other was not tried, nor was a real uneven piano.
 - In thick chords about one note in ten is still missed or added after listening closely, mostly low notes: which of two beats a bass note belongs to, under the pedal.
 - A finger slip just before a chord pushes the chord off its beat. Deleting the slip and pressing Beat, Auto fixes it.
 - Test on an acoustic piano. One digital piano has been tried, recorded on a phone.

@@ -15,6 +15,8 @@ export interface TranscribeOptions {
   stepSeconds: number;
   /** Overall tuning of the piano relative to A440, in cents. */
   tuningCents: number;
+  /** How far each key is from the overall tuning, in cents. */
+  cents?: (key: number) => number;
   /** Raises (above 0) or lowers how readily faint notes are accepted. */
   bias: number;
   /** Looks at every note once more before it is written. */
@@ -56,8 +58,11 @@ export class Transcriber {
   /** Seconds of sound there were to read, as nothing rings on after that. */
   private length = 0;
 
-  constructor(private readonly frontend: Frontend, private readonly nets: Networks, options: Partial<TranscribeOptions> = {}) {
+  private readonly frontend: Frontend;
+
+  constructor(frontend: Frontend, private readonly nets: Networks, options: Partial<TranscribeOptions> = {}) {
     this.options = { ...DEFAULTS, ...options };
+    this.frontend = this.options.cents ? frontend.tuned(this.options.cents) : frontend;
     const hop = frontend.head.hop, padSeconds = SEGMENT_SECONDS - this.options.stepSeconds;
     this.pad = Math.ceil(padSeconds * RATE);
     this.step = Math.ceil((this.options.stepSeconds * RATE) / hop) * hop;
@@ -169,7 +174,7 @@ export class Transcriber {
   private check(checker: Checker, found: Event[], seen: Float32Array, audio: AudioSource): void {
     const mine = found.map((_, i) => i).filter((i) => found[i].pitch > 0 && found[i].hasOnset), size = DIM * 3, x = new Float32Array(mine.length * size);
     mine.forEach((i, k) => x.set(seen.subarray(i * size, (i + 1) * size), k * size));
-    const belief = checker.judge(mine.map((i) => found[i]), x, audio);
+    const belief = checker.judge(mine.map((i) => found[i]), x, audio, this.options.cents);
     mine.forEach((i, k) => { found[i].belief = belief[k]; });
   }
 

@@ -5,7 +5,7 @@ An installable web app that listens to an acoustic piano through a phone's micro
 ## Working now
 - Records with the phone's speech filters off, and saves audio as it arrives so an interrupted take can be recovered.
 - Writes down notes, loudness and pedal in 16-second segments while you are still playing.
-- Calibrates a piano from 17 single keys. Without calibration, overall tuning is judged from the music (up to 50 cents either way).
+- Calibrates a piano from 17 single keys, or from every key if they turn out to disagree. Then each key is listened for where it really sounds. Without calibration, overall tuning is judged from the music (up to 50 cents either way).
 - Opens sound files (M4A, WAV, MP3), such as those made in Voice Memos. On an iPhone, Safari opens the microphone as it does for a video call, which can filter the piano out. The app demands an unfiltered microphone, which seems to have cured it on the one iPhone where it happened, and says what to try when it hears no piano.
 - Lets the player fix single notes in the sheet music: pitch, length, beat, hand, adding and deleting, with undo. Everything from a note on can be moved to another beat or bar line, without changing how it sounds.
 - Finds beats and bars in unevenly timed playing. The player can correct them, or tap the beat while listening back.

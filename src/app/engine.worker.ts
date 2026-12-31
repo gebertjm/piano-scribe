@@ -27,7 +27,7 @@ class LiveAudio implements AudioSource {
   }
 }
 
-interface Job { id: string; audio: LiveAudio; ended: boolean; tuning?: number; estimated: boolean; transcriber?: Transcriber; /** How often to listen, and what was heard so far. */ times: number; heard: Strike[][]; first?: Heard }
+interface Job { id: string; audio: LiveAudio; ended: boolean; tuning?: number; /** How far each key is from that. */ keys?: number[]; estimated: boolean; transcriber?: Transcriber; /** How often to listen, and what was heard so far. */ times: number; heard: Strike[][]; first?: Heard }
 interface Heard { notes: Note[]; pedals: Pedal[] }
 let engine: { frontend: Frontend; nets: Networks; checker: Checker } | undefined;
 let job: Job | undefined, running = false;
@@ -93,7 +93,9 @@ async function pump(): Promise<void> {
           j.tuning = e.confidence > 0.25 ? e.cents : 0;
           j.estimated = true;
         }
-        j.transcriber = new Transcriber(engine.frontend, engine.nets, { tuningCents: j.tuning + LISTENS[j.heard.length], checker: engine.checker });
+        // In another key the network calls every note by another name.
+        const shift = LISTENS[j.heard.length], keys = j.keys;
+        j.transcriber = new Transcriber(engine.frontend, engine.nets, { tuningCents: j.tuning + shift, cents: keys && ((k) => keys[k + Math.round(shift / 100)] ?? 0), checker: engine.checker });
       }
       const t = j.transcriber, finished = j.ended && t.done(j.audio.length), secs = j.audio.length / RATE;
       const report = (segmentMs: number) => {
@@ -119,7 +121,7 @@ async function pump(): Promise<void> {
 self.onmessage = async ({ data: m }: MessageEvent<ToEngine>) => {
   try {
     if (m.type === 'load') await load(m.gpu, m.threads);
-    else if (m.type === 'begin') job = { id: m.id, audio: new LiveAudio(), ended: false, tuning: m.tuning, estimated: false, times: m.closely ? LISTENS.length : 1, heard: [] };
+    else if (m.type === 'begin') job = { id: m.id, audio: new LiveAudio(), ended: false, tuning: m.tuning?.overall, keys: m.tuning?.keys, estimated: false, times: m.closely ? LISTENS.length : 1, heard: [] };
     else if (m.type === 'audio') { if (job?.id === m.id) job.audio.push(m.pcm); }
     else if (m.type === 'end') { if (job?.id === m.id) job.ended = true; }
     else if (m.type === 'cancel') { if (job?.id === m.id) job = undefined; }
