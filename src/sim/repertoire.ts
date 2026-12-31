@@ -159,3 +159,30 @@ export function contrasts(seed: number): Written[] {
     return { name: `slow chords, ${name}`, beatsPerBar: 4, bpm: 92 + r.next() * 34, fifths: ((up * 7 + 65) % 12) - 5, notes };
   });
 }
+
+/** Quick waltzes, and music in 6/8 at the speeds and with the accompaniments that make the two hard to tell apart. */
+export function quickThrees(seed: number, count = 6): Written[] {
+  return Array.from({ length: count }, (_, k) => {
+    const r = new Random(seed * 1000 + k * 37 + 71), waltz = k % 2 === 0, scale = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16], up = r.pick([-3, 0, 2, 4]), v = (n: number) => n + Math.floor(r.next() * 14);
+    // Everything is laid out in groups of three quarters, or three eighths. In 6/8 two of them make a bar.
+    const quick = waltz ? 140 + 75 * r.next() : 110 + 110 * r.next(), groups = r.pick([16, 24, 32]), bars = waltz ? 1 : 2;
+    const left = waltz ? r.pick([0, 0, 0, 0, 1, 2, 3]) : r.pick([0, 1, 1, 2, 3, 3, 3, 4]), lasts = waltz ? r.pick([1, 1, 2, 2, 4]) : r.pick([2, 2, 2, 4, 1]);
+    const cells = waltz ? [[3], [2, 1], [2, 1], [1, 1, 1], [1, 2], [1.5, .5, 1], [1, .5, .5, 1], [.5, .5, .5, .5, .5, .5]] : [[3], [2, 1], [2, 1], [1, 1, 1], [1, 1, 1], [1.5, .5, 1], [1, 2]];
+    const some = Array.from({ length: 4 }, () => r.pick(cells)), notes: ScoreNote[] = [];
+    let root = 48, at = 6;
+    for (let g = 0; g < groups; g++) {
+      const put = (beat: number, beats: number, pitch: number, velocity: number, hand: number) => notes.push({ beat: g * 3 + beat, beats, pitch: pitch + up, velocity: v(velocity), writtenHand: hand });
+      if (g % lasts === 0) root = r.pick([48, 53, 55, 45, 50, 43]);
+      const minor = root % 12 === 9 || root % 12 === 2 ? 3 : 4, chord = [0, minor, 7], low = root - (g % 2 && lasts > 1 ? 5 : 12);
+      if (left === 0) { put(0, 1, low, 62, 1); for (const b of [1, 2]) for (const c of chord) put(b, .8, root + c, 44, 1); }
+      else if (left === 1) { put(0, 1, low, 62, 1); for (const c of chord) put(2, .8, root + c, 44, 1); }
+      else if (left === 2) { put(0, 3, low, 60, 1); for (const c of chord) put(1, 2, root + c, 44, 1); }
+      else if (left === 3) for (let i = 0; i < 3; i++) put(i, 1, waltz || g % 2 === 0 ? root - 12 + [0, 7, 12][i] : root + [minor, 0, -5][i], i ? 42 : 54, 1);
+      else put(0, 3, low, 58, 1);
+      let t = 0;
+      for (const n of g === groups - 1 || (g % 8 === 7 && r.next() < 0.6) ? [3] : r.next() < 0.7 ? some[g % 4] : r.pick(cells)) { at = Math.max(0, Math.min(9, at + r.pick([-2, -1, -1, 0, 1, 1, 2]))); put(t, n, 72 + scale[at], t ? 70 : 78, 0); t += n; }
+    }
+    const size = waltz ? 1 : 3;
+    return { name: `${waltz ? 'quick waltz' : 'quick 6/8'}, ${['low chord chord', 'low rest chord', 'low and held chord', 'broken chords', 'low notes'][left]}`, beatsPerBar: waltz ? 3 : bars, ...(waltz ? {} : { compound: true as const }), bpm: quick / size, fifths: ((up * 7 + 65) % 12) - 5, notes: notes.map((n) => ({ ...n, beat: n.beat / size, beats: n.beats / size })) };
+  });
+}

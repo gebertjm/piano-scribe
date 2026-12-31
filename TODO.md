@@ -5,7 +5,7 @@
 - Finding bar lines in very free playing is right 87% of the time on known tunes in simulation, and less on made-up ones. Tapping along fixes it.
 - The recording screen was redesigned for short phone screens (360 by 680 with the address bar showing). Check it again after real use.
 - 6/8: slow, sparse pieces such as a siciliana are still taken for 3/4. One tap on 6/8 fixes them.
-- Quick waltzes (around 170 quarters a minute) are often read at two thirds of their speed.
+- Quick waltzes are known by their left hand (low note, chord, chord). With another accompaniment more than half are still taken for 6/8, and can fairly be written so. One tap on 3/4 fixes most of them.
 - About one pause in four is still misread, mostly as half a beat or a beat of extra time (simulated players who really stop, 400 pieces). Worst in music without a steady pattern, such as slow chords off the beat.
 - Slow chords between flowing notes keep the tempo in steady playing (simulated: 95% of bar lines right), less so in free playing (77%). When the player drops or adds a beat, the bar lines after it stay shifted until moved by hand: the app does not write a single shorter bar.
 - A move to the closest key, one sharp or flat away, usually keeps the old signature and gets accidentals instead. "From here", under Fix, Notes, sets a key by hand.

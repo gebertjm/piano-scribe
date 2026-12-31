@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { toBarMidi } from '../src/engine/midi';
 import { LOOSE, performWithBeats } from '../src/sim/piece';
 import { Random } from '../src/sim/random';
-import { compoundPieces, contrasts, madeUp, repertoire, waltzes } from '../src/sim/repertoire';
+import { compoundPieces, contrasts, madeUp, quickThrees, repertoire, waltzes } from '../src/sim/repertoire';
 import { rhythmScore } from '../src/sim/rhythm-score';
 import { findRhythm, mend, retime, rhythmFromTaps, setMeter, strikes, TICKS } from '../src/timing/beats';
 
@@ -145,6 +145,17 @@ describe('6/8', () => {
     expect(mean(six.map((p) => rhythmScore(p.notes, p.beats, p.w.beatsPerBar, rhythmFromTaps(p.notes, taps(p, 3), { beatsPerBar: p.w.beatsPerBar, compound: true })!).rhythm))).toBeGreaterThan(0.9);
     const march = all.filter((p) => p.w.name === 'dotted march' || p.w.name.startsWith('broken'));
     expect(march.every((p) => !rhythmFromTaps(p.notes, taps(p, 4), { beatsPerBar: 2, compound: true })!.compound)).toBe(true);
+  });
+  test('is not heard in quick waltzes that go low note, chord, chord', () => {
+    const quick = Array.from({ length: 12 }, (_, k) => k + 71).flatMap((s) => [waltzes(s, true)[1], ...quickThrees(s, 8).filter((w) => w.name === 'quick waltz, low chord chord')].map((w, k) => play(w, s * 7 + k)));
+    const read = quick.map((p) => findRhythm(p.notes)!);
+    expect(quick.length).toBeGreaterThan(25);
+    expect(read.filter((x) => x.beatsPerBar === 3 && !x.compound).length / quick.length).toBeGreaterThan(0.9);
+    expect(mean(quick.map((p, i) => rhythmScore(p.notes, p.beats, 3, read[i]).rhythm))).toBeGreaterThan(0.8);
+  });
+  test('is still heard in ballads that repeat a chord on every eighth', () => {
+    const slow = Array.from({ length: 10 }, (_, k) => k + 71).map((s) => play(compoundPieces(s).find((w) => w.name === 'ballad 12/8')!, s));
+    expect(slow.filter((p) => findRhythm(p.notes)!.compound).length).toBeGreaterThan(8);
   });
   test('and back to 3/4 keeps the rhythm of a waltz', () => {
     const w = play(waltzes(51)[0], 4), r = findRhythm(w.notes, { beatsPerBar: 3 })!, back = setMeter(setMeter(r, w.notes, { beatsPerBar: 2, compound: true }), w.notes, { beatsPerBar: 3 });

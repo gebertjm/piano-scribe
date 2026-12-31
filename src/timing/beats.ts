@@ -413,6 +413,34 @@ export function findCompound(ways: Counting[], clear: number, only?: number): Re
   return best;
 }
 
+/** What makes a waltz: in how many bars it has to go low note, chord, chord, and the speeds it is played at. */
+export const WALTZ = { share: 0.6, slowest: 100, fastest: 250, sizes: [12, 8, 6, 4] };
+/**
+ * A quick waltz is easily counted one beat to the bar, as 6/8, or in beats of two. Its left hand gives it away: a low note
+ * and then two chords, bar after bar. Looks for that in beats of other lengths, given in ticks of the rhythm as it stands.
+ */
+export function findWaltz(s: Strike[], ticks: number[], notes: Note[], beats: number[]): { size: number; from: number; share: number } | undefined {
+  const first = Math.min(...ticks), last = Math.max(...ticks), long = beats.slice(1).map((t, i) => t - beats[i]).sort((a, b) => a - b), beat = long[long.length >> 1] ?? 0.6;
+  let best: { size: number; from: number; share: number } | undefined;
+  for (const size of WALTZ.sizes) {
+    const bpm = (60 * TICKS) / (beat * size);
+    if (bpm < WALTZ.slowest || bpm > WALTZ.fastest) continue;
+    const base = (Math.floor(first / size) - 2) * size, count = Math.floor((last - base) / size) + 1, at = Array.from({ length: count }, () => [] as number[]), chord = new Array<boolean>(count).fill(false);
+    s.forEach((x, i) => {
+      const b = (ticks[i] - base) / size, pitch = x.notes.map((n) => notes[n].pitch).sort((a, c) => a - c);
+      if (b % 1) return;
+      at[b].push(...pitch); chord[b] ||= pitch.length > 1 && pitch[1] - pitch[0] < 12;
+    });
+    // A pause can move the bars along, so they count wherever they fall, and the commonest place is where bars start.
+    const hits = [0, 0, 0], low = at.map((x) => Math.min(...x));
+    // Ballads repeat the chord on the first beat too.
+    for (let b = 0; b + 2 < count; b++) if (chord[b + 1] && chord[b + 2] && low[b] < Math.min(low[b + 1], low[b + 2]) - 2 && !at[b].includes(low[b + 1])) hits[b % 3]++;
+    const all = hits[0] + hits[1] + hits[2], share = all / ((count - 2) / 3), k = hits.indexOf(Math.max(...hits));
+    if (all >= 4 && share >= WALTZ.share && share > (best?.share ?? 0)) best = { size, from: base + k * size, share };
+  }
+  return best;
+}
+
 /** Counts the same music in beats of another length. `size` and `from` are in ticks of the rhythm as it stands. */
 function regroup(r: Rhythm, notes: Note[], size: number, from: number, meter: { beatsPerBar: number; firstDownbeat: number; compound?: true }): Rhythm {
   const position = r.position.map((p) => ((p - from) * TICKS) / size), last = Math.max(...position), n = r.beats.length, struck = new Map<number, number[]>();
@@ -450,6 +478,12 @@ function written(s: Strike[], p: Placement, notes: Note[], beats: number[]): Pic
 
 function finish(s: Strike[], p: Placement, notes: Note[], beats: number[], meter?: Meter, tapped = false): Rhythm {
   const { clear, ...bars } = findBars(s, p.ticks, notes, beats.length, meter?.compound ? undefined : meter?.beatsPerBar || undefined), plain: Rhythm = { ...written(s, p, notes, beats), ...bars };
+  const waltz = !tapped && (!meter || (meter.beatsPerBar === 3 && !meter.compound)) ? findWaltz(s, p.ticks, notes, beats) : undefined;
+  if (waltz) {
+    // Start on the first beat with a note in it, not on an empty bar.
+    const empty = Math.floor((Math.min(...p.ticks) - waltz.from) / waltz.size);
+    return regroup(plain, notes, waltz.size, waltz.from + empty * waltz.size, { beatsPerBar: 3, firstDownbeat: (3 - (empty % 3)) % 3 });
+  }
   if (meter && !meter.compound) return plain;
   // Beats the player tapped are theirs: they may split in three, but are not regrouped. Fast taps for 6/8 are its eighths.
   const pace = ((beats.length - 1) * 60) / (beats[beats.length - 1] - beats[0]), ways = countings(s, p.ticks, notes, beats).filter((w) => !tapped || w.eighth === (meter && pace > 130 ? 12 : 4));
@@ -648,7 +682,7 @@ export function setMeter(r: Rhythm, notes: Note[], meter: Meter): Rhythm {
   }
   if (beatsPerBar !== 3 || r.beatsPerBar === 3) return { ...rest, ...same };
   // 3/4 has the same eighths as 6/8. They become quarters if that is a likely speed, as in a waltz, and otherwise stay eighths.
-  const pace = ((r.beats.length - 1) * 60) / (r.beats[r.beats.length - 1] - r.beats[0]), size = pace * 3 <= 200 ? TICKS / 3 : (TICKS * 2) / 3;
+  const pace = ((r.beats.length - 1) * 60) / (r.beats[r.beats.length - 1] - r.beats[0]), size = pace * 3 <= 225 ? TICKS / 3 : (TICKS * 2) / 3;
   const down = r.firstDownbeat * TICKS, first = Math.min(...r.position), from = down - Math.ceil((down - first) / size) * size, lead = Math.round((down - from) / size);
   return regroup(rest, notes, size, from, { beatsPerBar: 3, firstDownbeat: ((lead % 3) + 3) % 3 });
 }
