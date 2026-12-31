@@ -165,10 +165,10 @@ const gaps = (s: Strike[]): number[] => s.map((x, i) => (i ? x.time - s[i - 1].t
 /** Which strikes start afresh after a clear silence. */
 const fresh = (gap: number[], period: number[]): boolean[] => gap.map((g, i) => !i || (g >= FRESH.beats * period[i] && g > FRESH.longer * usualGap(gap, i)));
 /** Weights of the second reading, which tells pauses from long notes (bench/tune-pauses.ts). */
-export const FLOW = { struck: 1.1, skipped: 0.396, pause: 1.54, longer: 1.37, least: 0.105, down: 2.41, slip: 0.0243, stretch: 0.0772, prior: 0.957, keep: 0.837, start: 3.23 };
+export const FLOW = { struck: 0.956, skipped: 0.344, pause: 1.25, longer: 1, least: 0.12, down: 1.69, slip: 0.0279, stretch: 0.0941, prior: 1.44, keep: 0.917, start: 3.0 };
 
-/** How many gaps either side tell how busy the music is, and how much that counts. */
-export const LOCAL = { reach: 3, power: 0.3 };
+/** How many beats either side tell most about which places in the bar are played, and how many bars' worth the whole piece counts for. */
+export const LOCAL = { beats: 24, trust: 2 };
 
 /**
  * Reads the rhythm again, knowing the pattern of the piece. A gap on its own could be a long note or
@@ -182,22 +182,33 @@ function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?:
   const spotOf = (t: number) => { const x = ((t % size) + size) % size; let k = 0; for (let j = 1; j < S; j++) if (Math.abs(spots[j] - x) < Math.abs(spots[k] - x)) k = j; return k; };
   new Set(p.ticks).forEach((t) => { const k = spotOf(t); hits[k]++; inBeat[k % phases.length]++; });
   const often = Array.from(hits, (h, k) => Math.min(0.98, Math.max(0.01, (h + (W.prior * inBeat[k % phases.length]) / (bars * bar)) / (bars + W.prior))));
-  const struck = often.map((x) => -W.struck * Math.log(x)), before = [0];
-  for (const x of often) before.push(before[before.length - 1] - W.skipped * Math.log(1 - x));
+  // The bars close by say more than the rest, as the texture of a piece changes. The bar itself is left out: it is the one in question.
+  const barOf = p.ticks.map((t) => Math.floor(t / size)), first = barOf[0], played = Array.from({ length: barOf[n - 1] - first + 1 }, () => new Uint8Array(S));
+  p.ticks.forEach((t, i) => { played[barOf[i] - first][spotOf(t)] = 1; });
+  const around = new Map<number, { struck: number[]; before: number[] }>(), reach = LOCAL.beats / bar;
+  const near = (b: number) => {
+    let x = around.get(b);
+    if (!x) {
+      const hit = new Float64Array(S), wide = Math.ceil(reach * 3);
+      let all = 0;
+      for (let k = Math.max(0, b - wide); k <= Math.min(played.length - 1, b + wide); k++) if (k !== b) { const w = Math.exp(-(Math.abs(k - b) - 1) / reach); all += w; for (let c = 0; c < S; c++) hit[c] += w * played[k][c]; }
+      const share = often.map((o, c) => Math.min(0.98, Math.max(0.01, (hit[c] + LOCAL.trust * o) / (all + LOCAL.trust)))), before = [0];
+      for (const o of share) before.push(before[before.length - 1] - W.skipped * Math.log(1 - o));
+      around.set(b, (x = { struck: share.map((o) => -W.struck * Math.log(o)), before }));
+    }
+    return x;
+  };
   /** Cost of passing over every place between two strikes, `k` whole bars and a bit apart. */
-  const passed = (a: number, c: number, k: number) => (c > a ? before[c] - before[a + 1] : before[S] - before[a + 1] + before[c]) + (k - (c > a ? 0 : 1)) * before[S];
-  // Where the notes around a gap are far apart as well, empty beats are no sign of a pause.
-  const step = p.ticks.map((t, i) => (i ? t - p.ticks[i - 1] : 0)), middle = (x: number[]) => x.sort((a, b) => a - b)[x.length >> 1] ?? 0, common = middle(step.filter((d) => d > 0));
-  const sparse = step.map((_, i) => { const near = [...step.slice(Math.max(1, i - LOCAL.reach), i), ...step.slice(i + 1, i + 1 + LOCAL.reach)].filter((d) => d > 0); return near.length ? Math.min(1, common / middle(near)) ** LOCAL.power : 1; });
+  const passed = (before: number[], a: number, c: number, k: number) => (c > a ? before[c] - before[a + 1] : before[S] - before[a + 1] + before[c]) + (k - (c > a ? 0 : 1)) * before[S];
   // The pace around each strike, not thrown off by a pause.
   const pace = p.period.map((_, i) => { const near = p.period.slice(Math.max(0, i - 6), i + 7).sort((a, b) => a - b); return near[near.length >> 1]; });
   // Moving every bar line by a beat needs more evidence than moving some of them.
   const began = spotOf(p.ticks[0]);
-  let cost = Float64Array.from(struck, (x, c) => x - (down && c === 0 ? W.down * down[0] : 0) + (c === began ? 0 : W.start));
+  let cost = Float64Array.from(near(0).struck, (x, c) => x - (down && c === 0 ? W.down * down[0] : 0) + (c === began ? 0 : W.start));
   // The silence before an even run was measured before the run was evened, so it may well be wrong.
   const anew = fresh(gaps(s), pace), back: Int16Array[] = [], moved: Int32Array[] = [], local = [cost.slice()];
   for (let i = 1; i < n; i++) {
-    const dt = s[i].time - s[i - 1].time, next = new Float64Array(S).fill(Infinity), from = new Int16Array(S), step = new Int32Array(S), per = (pace[i] + pace[i - 1]) / 2, was = p.ticks[i] - p.ticks[i - 1];
+    const dt = s[i].time - s[i - 1].time, next = new Float64Array(S).fill(Infinity), from = new Int16Array(S), step = new Int32Array(S), per = (pace[i] + pace[i - 1]) / 2, was = p.ticks[i] - p.ticks[i - 1], { struck, before } = near(barOf[i] - first);
     for (let a = 0; a < S; a++) {
       if (dt < (p.even?.[i] ? TOGETHER : 0.13)) { const c = cost[a] + TUNE.grace + (dt / 0.05) ** 2 * 0.5; if (c < next[a]) { next[a] = c; from[a] = a; step[a] = 0; } }
       for (let k = 0; ; k++) {
@@ -212,7 +223,7 @@ function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?:
           const r = dt - want, sd = Math.sqrt(W.slip ** 2 + (W.stretch * want) ** 2);
           let slip = 0.5 * (r / sd) ** 2 + Math.log(sd / W.slip);
           if (r > W.least && !(d < (held?.get(i) ?? 0) - 0.01)) slip = Math.min(slip, W.pause + r * W.longer);
-          const v = cost[a] + slip + struck[c] + passed(a, c, k) * sparse[i] - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : (W.keep + ((d - was) % TICKS ? SHIFT : 0)) * (anew[i] && p.even?.[i + 1] ? 0.5 : 1));
+          const v = cost[a] + slip + struck[c] + passed(before, a, c, k) - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : (W.keep + ((d - was) % TICKS ? SHIFT : 0)) * (anew[i] && p.even?.[i + 1] ? 0.5 : 1));
           if (v < next[c]) { next[c] = v; from[c] = a; step[c] = d; }
         }
       }
@@ -466,10 +477,63 @@ function refine(s: Strike[], p: Placement, r: Rhythm, notes: Note[], held: Map<n
 export function findRhythm(notes: Note[], meter?: Meter): Rhythm | undefined {
   const s = strikes(notes);
   if (s.length < 4) return undefined;
-  const first = place(s), free = read(s, first, notes, meter), slow = slowChords(s);
-  if (slow.filter(Boolean).length < STEADY.least) return free;
+  const slow = slowChords(s).filter(Boolean).length >= STEADY.least;
+  const r = choose(s, place(s), slow ? place(s, STEADY.drift) : undefined, notes, meter);
+  return meter && !meter.beatsPerBar ? r : mend(s, r, notes, !!meter);
+}
+/** Weights of the last look: what bars standing out are worth, what beats off the beat cost, what a change has to gain, how long a pause has to be in seconds, and what keeping the meter is worth. */
+export const MEND = { bars: 1, off: 0.3, gain: 0.4, least: 0.22, same: 0.5, start: 10, rounds: 4, odd: 1.35, pairs: 6, work: 30000 };
+/**
+ * A pause written as an extra beat moves every bar line after it, which shows only in the piece as a whole. So each gap that
+ * could be read another way is tried that way, and the change is kept if the rest of the piece then lines up clearly better.
+ */
+export function mend(s: Strike[], r: Rhythm, notes: Note[], fixed = false): Rhythm {
+  const n = s.length, gap = gaps(s), prices = r.compound ? [0, TUNE.quarter, TUNE.half, TUNE.quarter, TUNE.half, TUNE.quarter] : phaseCost(), spots = r.compound ? THIRDS : PHASES;
+  const price = (t: number) => prices[spots.indexOf(((t % TICKS) + TICKS) % TICKS)] ?? 3, weight = s.map((x) => 0.6 + TUNE.accent * x.accent);
+  // Phrases after a silence start on the beat.
+  const anew = fresh(gap, s.map(() => (r.beats[r.beats.length - 1] - r.beats[0]) / Math.max(1, r.beats.length - 1)));
+  const look = (at: number[]) => {
+    const count = Math.max(2, Math.floor(at[n - 1] / TICKS) + 1);
+    let best = { beatsPerBar: r.beatsPerBar, firstDownbeat: 0, value: -Infinity };
+    for (const m of r.compound || fixed ? [r.beatsPerBar] : [2, 3, 4]) { const b = findBars(s, at, notes, count, m), value = b.clear + (m === r.beatsPerBar ? MEND.same : 0); if (value > best.value) best = { beatsPerBar: m, firstDownbeat: b.firstDownbeat, value }; }
+    let off = 0;
+    for (let i = 0; i < n; i++) off += price(at[i]) * weight[i] + (anew[i] && at[i] % TICKS ? MEND.start : 0);
+    return { ...best, value: MEND.bars * best.value - MEND.off * off };
+  };
+  let at = s.map((x) => r.position[x.notes[0]]), now = look(at), changed = false;
+  if (at.some((t) => Math.abs(t - Math.round(t)) > 0.01)) return r;
+  // The pace of the notes nearby that were not paused at.
+  const paces = () => { const each = s.map((_, i) => (i && at[i] > at[i - 1] ? (gap[i] * TICKS) / (at[i] - at[i - 1]) : NaN)); return each.map((_, i) => { const near = each.slice(Math.max(1, i - 8), i + 9).filter((v) => !Number.isNaN(v)).sort((a, b) => a - b); return near[near.length >> 1] ?? 0.6; }); };
+  // Gaps that stand out from those around them are looked at first. In a long recording there is only time for those that stand out most.
+  const stands = gap.map((g, i) => (i ? g / (usualGap(gap, i) || 1) : 0)), most = Math.ceil(MEND.work / n);
+  const tried = gap.map((_, i) => i).filter((i) => i && gap[i] >= MEND.least * 2).sort((a, b) => stands[b] - stands[a]).slice(0, most), odd = tried.filter((i) => stands[i] > MEND.odd).slice(0, most >> 1).sort((a, b) => a - b);
+  for (let round = 0; round < MEND.rounds; round++) {
+    const pace = paces();
+    let best: { at: number[]; seen: typeof now } | undefined, top = now.value + MEND.gain;
+    /** Whether the gap before strike `i` can be written longer or shorter by so much. Shorter means there was a pause, longer that there was none. */
+    const can = (i: number, by: number) => {
+      const d = at[i] - at[i - 1], fits = (gap[i] * TICKS) / pace[i], to = d + by;
+      return d > 0 && gap[i] >= MEND.least * 2 && to >= 2 && (by < 0 ? ((fits - to) * pace[i]) / TICKS >= MEND.least : to <= fits * 1.25);
+    };
+    const consider = (next: number[]) => { const seen = look(next); if (seen.value > top) { top = seen.value; best = { at: next, seen }; } };
+    // A stretch between two gaps that stand out may have slipped on its own.
+    for (const by of [-24, -18, -12, -8, -6, -4, 4, 6, 8, 12, 18, 24]) {
+      for (const i of tried) if (can(i, by)) consider(at.map((t, k) => (k < i ? t : t + by)));
+      odd.forEach((i, x) => { if (can(i, by)) for (const j of odd.slice(x + 1, x + 1 + MEND.pairs)) if (can(j, -by)) consider(at.map((t, k) => (k < i || k >= j ? t : t + by))); });
+    }
+    if (!best) break;
+    ({ at, seen: now } = best); changed = true;
+  }
+  if (!changed) return r;
+  const pace = paces(), p: Placement = { ticks: at, period: pace, cost: at.map(() => 0) }, w = written(s, p, notes, beatTimes(s, p));
+  return { ...w, confidence: w.beats.map((_, i) => r.confidence[Math.min(i, r.confidence.length - 1)]), beatsPerBar: now.beatsPerBar, ...(r.compound ? { compound: true as const } : {}), firstDownbeat: now.firstDownbeat };
+}
+/** The better of the readings that follow from a free and a steady first pass. */
+export function choose(s: Strike[], first: Placement, second: Placement | undefined, notes: Note[], meter?: Meter): Rhythm {
+  const free = read(s, first, notes, meter), slow = slowChords(s);
+  if (!second) return free;
   // Only the slow chords are taken from the steady reading. Elsewhere, as at the end, the tempo may well change.
-  const second = place(s, STEADY.drift), step = (p: Placement, i: number) => p.ticks[i] - p.ticks[i - 1];
+  const step = (p: Placement, i: number) => p.ticks[i] - p.ticks[i - 1];
   if (s.filter((_, i) => slow[i] && step(first, i) !== step(second, i)).length < STEADY.apart) return free;
   let at = first.ticks[0];
   const both: Placement = { ticks: s.map((_, i) => (i ? (at += step(slow[i] ? second : first, i)) : at)), period: first.period.map((x, i) => (slow[i] ? second.period[i] : x)), cost: first.cost.map((x, i) => (slow[i] ? second.cost[i] : x)) };
@@ -485,7 +549,7 @@ export function findRhythm(notes: Note[], meter?: Meter): Rhythm | undefined {
  */
 export const STEADY = { drift: 0.01, gain: 0.75, jump: 1, least: 4, apart: 2, longer: 1.6 };
 /** Chords that stand further apart than the notes of the piece mostly do, among others like them. */
-function slowChords(s: Strike[]): boolean[] {
+export function slowChords(s: Strike[]): boolean[] {
   const gap = gaps(s), middle = (x: number[]) => [...x].sort((a, b) => a - b)[x.length >> 1] ?? 0, usual = middle(gap.slice(1).filter((g) => g > 0.13));
   return s.map((x, i) => x.notes.length > 1 && i > 0 && middle(gap.slice(Math.max(1, i - 2), i + 3)) > STEADY.longer * usual);
 }
@@ -526,15 +590,18 @@ export function rhythmFromTaps(notes: Note[], taps: number[], meter?: Meter): Rh
   /** Places the strikes within each beat, on whichever of the grids fits that beat best. */
   const fit = (grids: number[][], price: (c: number) => number): Placement & { total: number } => {
     const ticks = new Array<number>(s.length), cost = new Array<number>(s.length).fill(0), period = new Array<number>(s.length);
+    const lengths = beats.slice(1).map((t, b) => t - beats[b]);
     let total = 0;
     for (let b = 0, i = 0; b < beats.length; b++) {
       const len = b + 1 < beats.length ? beats[b + 1] - beats[b] : tail, mine: number[] = [];
       while (i < s.length && (b + 1 === beats.length || s[i].time < beats[b + 1] - 0.02)) mine.push(i++);
       let pick = { v: Infinity, at: [] as number[], each: [] as number[] };
-      for (const grid of grids) {
+      // A beat much longer than those around it may hold a stop before the next one, with its notes at the usual pace.
+      const near = lengths.slice(Math.max(0, b - 4), b + 5).sort((x, y) => x - y), usual = near[near.length >> 1] ?? len;
+      for (const beat of len > usual * 1.3 ? [usual, len] : [len]) for (const grid of grids) {
         const at: number[] = [], each: number[] = [];
         for (const k of mine) {
-          const x = ((s[k].time - beats[b]) / len) * TICKS;
+          const x = ((s[k].time - beats[b]) / beat) * TICKS;
           let g = grid[0], v = Infinity;
           for (const c of grid) { const e = ((x - c) / 1.3) ** 2 + price(c); if (e < v) { v = e; g = c; } }
           at.push(g); each.push(v);

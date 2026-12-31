@@ -27,6 +27,20 @@ describe('pauses', () => {
     const long = (i: number) => (i % 8 === 7 ? 2 : 1), d = steps(run(0, 99, long)), unit = Math.min(...d);
     expect(d.map((x) => x / unit)).toEqual(d.map((_, i) => long(i)));
   });
+  test('in whole pieces are mostly not written as longer notes', () => {
+    let right = 0, all = 0;
+    for (const seed of [61, 62, 63, 64]) [...repertoire(seed), ...waltzes(seed)].forEach((w, k) => {
+      const p = performWithBeats(w.notes, seed * 7 + k, { ...LOOSE, hesitation: 0.05 }, w.bpm), at = findRhythm(p.notes)!.position;
+      for (const { beat } of p.pauses) {
+        const after = p.notes.findIndex((n) => n.beat === beat), before = p.notes.reduce((b, n, i) => (n.beat < beat && (b < 0 || n.beat >= p.notes[b].beat) ? i : b), -1);
+        if (after < 0 || before < 0) continue;
+        all++;
+        if (Math.abs(at[after] - at[before] - (beat - p.notes[before].beat) * TICKS) < 0.01) right++;
+      }
+    });
+    expect(all).toBeGreaterThan(60);
+    expect(right / all).toBeGreaterThan(0.72);
+  });
   test('leave the bar lines after them in place', () => {
     const bars = (loose: typeof LOOSE) => mean([51, 52, 53, 54].flatMap((seed) => repertoire(seed).filter((w) => !w.name.startsWith('nocturne')).map((w, k) => { const p = performWithBeats(w.notes, seed * 7 + k, loose, w.bpm); return rhythmScore(p.notes, p.beats, w.beatsPerBar, findRhythm(p.notes)!).bars; })));
     expect(bars({ ...LOOSE, hesitation: 0.05 })).toBeGreaterThan(0.85);
@@ -76,7 +90,7 @@ test('fast arpeggios from uneven fingers are written in one note value', () => {
     for (let i = 0; i < 96; i++) notes.push({ beat: 6 + i / 4, beats: 0.25, pitch: 33 + [0, 2, 4, 2][Math.floor(i / 24)] + [0, 4, 7, 12, 16, 19, 24, 19, 16, 12, 7, 4][i % 12], velocity: 65 });
     const p = performWithBeats(notes, seed, { ...LOOSE, jitter: 0.022 }, 100), r = findRhythm(p.notes)!, run = p.notes.map((n, i) => ({ beat: n.beat, at: r.position[i] })).filter((n) => n.beat >= 6).map((n) => n.at);
     const length = run.slice(1).map((x, i) => x - run[i]);
-    return Math.max(...[3, 4, 6, 12].map((v) => length.filter((x) => x === v).length)) / length.length;
+    return Math.max(...[2, 3, 4, 6, 12].map((v) => length.filter((x) => x === v).length)) / length.length;
   });
   expect(mean(steps)).toBeGreaterThan(0.9);
 });

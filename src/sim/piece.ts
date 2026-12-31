@@ -11,6 +11,8 @@ export interface Looseness {
   jitter: number;
   /** Chance per beat of stopping to find the next notes. */
   hesitation: number;
+  /** Hesitations stretch the whole beat evenly, as if slowing down, instead of a stop before the next beat. */
+  stretched?: boolean;
 }
 export const LOOSE: Looseness = { drift: 0.05, jitter: 0.012, hesitation: 0.03 };
 
@@ -40,19 +42,22 @@ export function perform(score: ScoreNote[], seed: number, loose: Looseness = LOO
 }
 
 /** As `perform`, also saying when each beat fell and which beat each note was written on. */
-export function performWithBeats(score: ScoreNote[], seed: number, loose: Looseness = LOOSE, bpm = 96): { notes: (Note & { beat: number; beats: number; writtenHand?: number })[]; beats: number[] } {
+export function performWithBeats(score: ScoreNote[], seed: number, loose: Looseness = LOOSE, bpm = 96): { notes: (Note & { beat: number; beats: number; writtenHand?: number })[]; beats: number[]; pauses: { beat: number; seconds: number }[] } {
   const r = new Random(seed + 1000), beats = Math.ceil(Math.max(...score.map((n) => n.beat + n.beats))) + 1;
-  const at = [0.5];
+  const at = [0.5], playing: number[] = [], pauses: { beat: number; seconds: number }[] = [];
   let d = 60 / bpm;
   const mid = d;
   for (let b = 0; b < beats; b++) {
     d = Math.min(mid * 1.35, Math.max(mid * 0.75, d * (1 + loose.drift * r.normal())));
-    at.push(at[b] + d + (r.next() < loose.hesitation ? 0.3 + 0.7 * r.next() : 0));
+    const wait = r.next() < loose.hesitation ? 0.3 + 0.7 * r.next() : 0;
+    if (wait) pauses.push({ beat: b + 1, seconds: wait });
+    playing.push(loose.stretched ? d + wait : d);
+    at.push(at[b] + d + wait);
   }
-  const time = (x: number) => { const i = Math.min(at.length - 2, Math.floor(x)); return at[i] + (x - i) * (at[i + 1] - at[i]); };
+  const time = (x: number) => { const i = Math.min(at.length - 2, Math.floor(x)); return at[i] + (x - i) * playing[i]; };
   const notes = score.map((n) => {
     const start = Math.max(0, time(n.beat) + loose.jitter * r.normal());
     return { start, end: Math.max(start + 0.08, time(n.beat + n.beats) - 0.03), pitch: n.pitch, velocity: n.velocity, beat: n.beat, beats: n.beats, writtenHand: n.writtenHand };
   }).sort((a, b) => a.start - b.start || a.pitch - b.pitch);
-  return { notes, beats: at };
+  return { notes, beats: at, pauses };
 }
