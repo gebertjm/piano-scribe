@@ -510,14 +510,14 @@ export function mend(s: Strike[], r: Rhythm, notes: Note[], fixed = false): Rhyt
   for (let round = 0; round < MEND.rounds; round++) {
     const pace = paces();
     let best: { at: number[]; seen: typeof now } | undefined, top = now.value + MEND.gain;
-    /** Whether the gap before strike `i` can be written longer or shorter by so much. Shorter means there was a pause, longer that there was none. */
+    /** Whether the gap before strike `i` can be written longer or shorter by so much. Shorter means there was a pause or that it was written too long, longer that there was no pause. */
     const can = (i: number, by: number) => {
       const d = at[i] - at[i - 1], fits = (gap[i] * TICKS) / pace[i], to = d + by;
-      return d > 0 && gap[i] >= MEND.least * 2 && to >= 2 && (by < 0 ? ((fits - to) * pace[i]) / TICKS >= MEND.least : to <= fits * 1.25);
+      return d > 0 && gap[i] >= MEND.least * 2 && to >= 2 && (by < 0 ? ((fits - to) * pace[i]) / TICKS >= MEND.least || to >= fits * 0.8 : to <= fits * 1.25);
     };
     const consider = (next: number[]) => { const seen = look(next); if (seen.value > top) { top = seen.value; best = { at: next, seen }; } };
     // A stretch between two gaps that stand out may have slipped on its own.
-    for (const by of [-24, -18, -12, -8, -6, -4, 4, 6, 8, 12, 18, 24]) {
+    for (const by of r.compound ? [-24, -12, -8, -6, -4, -2, 2, 4, 6, 8, 12, 24] : [-24, -18, -12, -8, -6, -4, 4, 6, 8, 12, 18, 24]) {
       for (const i of tried) if (can(i, by)) consider(at.map((t, k) => (k < i ? t : t + by)));
       odd.forEach((i, x) => { if (can(i, by)) for (const j of odd.slice(x + 1, x + 1 + MEND.pairs)) if (can(j, -by)) consider(at.map((t, k) => (k < i || k >= j ? t : t + by))); });
     }

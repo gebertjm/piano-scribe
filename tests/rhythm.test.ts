@@ -4,7 +4,7 @@ import { LOOSE, performWithBeats } from '../src/sim/piece';
 import { Random } from '../src/sim/random';
 import { compoundPieces, contrasts, madeUp, repertoire, waltzes } from '../src/sim/repertoire';
 import { rhythmScore } from '../src/sim/rhythm-score';
-import { findRhythm, retime, rhythmFromTaps, setMeter, TICKS } from '../src/timing/beats';
+import { findRhythm, mend, retime, rhythmFromTaps, setMeter, strikes, TICKS } from '../src/timing/beats';
 
 const played = (seed: number) => repertoire(seed).map((w, k) => ({ w, ...performWithBeats(w.notes, seed * 7 + k, LOOSE, w.bpm) }));
 const all = [51, 52, 53].flatMap(played), mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
@@ -112,6 +112,13 @@ describe('arpeggios practised with breaths between', () => {
   test('start on the beat after every breath', () => {
     const all = sessions([0.38, 0.38, 0.14, 0.14, 0.38, 0.14]);
     expect(all.filter((p) => p.start === 0).length / all.length).toBeGreaterThan(0.95);
+  });
+  test('a phrase that slipped by a little is put back on the beat', () => {
+    // Four phrases in 6/8, two bars each and half a bar of silence, the third written a sixth of a beat late.
+    const right = Array.from({ length: 4 }, (_, k) => Array.from({ length: 12 }, (_, i) => ({ phrase: k, at: k * 5 * TICKS + i * 4 }))).flat(), eighth = 0.36;
+    const notes = right.map((x, i) => ({ start: 0.5 + (x.at / 4) * eighth, end: 0.8 + (x.at / 4) * eighth, pitch: 29 + UP[(i % 12) % UP.length], velocity: 65 }));
+    const beats = Array.from({ length: 20 }, (_, b) => 0.5 + b * 3 * eighth), slipped = { beats, beatsPerBar: 2, compound: true as const, firstDownbeat: 0, confidence: beats.map(() => 1), position: right.map((x) => x.at + (x.phrase === 2 ? 2 : 0)) };
+    expect(mend(strikes(notes), slipped, notes).position.map((x) => x % TICKS)).toEqual(right.map((x) => x.at % TICKS));
   });
   test('are written in one note value, in even notes', () => {
     const all = sessions([0.38, 0.38, 0.14, 0.14, 0.38, 0.14]);
