@@ -139,3 +139,23 @@ export function madeUp(seed: number, count = 10): Written[] {
     return { name: compound ? 'made up, 6/8 family' : `made up, ${m}/4`, beatsPerBar: m, ...(compound ? { compound: true as const } : {}), bpm, fifths: ((up * 7 + 65) % 12) - 5, notes: notes.map((n) => ({ ...n, beat: n.beat / unit, beats: n.beats / unit })) };
   });
 }
+
+/** Broken chords that give way to a stretch of slow ones and come back, all at one tempo. The slow chords fall on or off the beat. */
+export function contrasts(seed: number): Written[] {
+  const r = new Random(seed * 53 + 9), falls: [string, number[]][] = [['3+3+2', [0, 1.5, 3]], ['3+5', [0, 1.5]], ['quarters and halves', [0, 1, 2]], ['dotted', [0, 2.5]], ['mixed', []]];
+  const triad = (d: number, from: number) => [0, 2, 4].map((k) => from + [0, 2, 4, 5, 7, 9, 11][(d + k) % 7] + 12 * Math.floor((d + k) / 7));
+  return falls.map(([name, fixed]) => {
+    const up = Math.floor(r.next() * 9) - 4, before = 3 + Math.floor(r.next() * 4), slow = 3 + Math.floor(r.next() * 3), after = 3 + Math.floor(r.next() * 3), notes: ScoreNote[] = [], chords = [0, 2, 5, 3, 4, 1];
+    for (let b = 0; b < before + slow + after; b++) {
+      const d = chords[Math.floor(r.next() * chords.length)], low = triad(d, 48 + up), at = b * 4, add = (beat: number, beats: number, pitch: number, velocity: number, hand: number) => notes.push({ beat: at + beat, beats, pitch, velocity: velocity + Math.floor(r.next() * 12), writtenHand: hand });
+      if (b >= before && b < before + slow) {
+        const on = fixed.length ? fixed : r.pick([[0, 1.5, 3], [0, 1.5], [0, 2], [0, 1.5, 2.5], [0, 1, 3]]);
+        on.forEach((t, i) => { const e = Math.floor(r.next() * 6), c = triad(e, 48 + up), long = (on[i + 1] ?? 4) - t; add(t, long, c[0], 52, 1); add(t, long, c[1] + 12, 50, 0); add(t, long, c[2] + 12, 64, 0); });
+      } else {
+        [low[0] - 12, low[2] - 12, low[1], low[2], low[1], low[2], low[1], low[2]].forEach((p, i) => { if (i < 5 || r.next() < 0.8) add(i / 2, 0.5, p, i ? 46 : 58, 1); });
+        for (const [t, l] of r.pick([[[0, 3], [3, 1]], [[0, 1.5], [1.5, 0.5], [2, 2]], [[0, 2], [2, 2]]])) add(t, l, triad(Math.floor(r.next() * 5), 60 + up)[Math.floor(r.next() * 3)] + (t ? 0 : 12), 74, 0);
+      }
+    }
+    return { name: `slow chords, ${name}`, beatsPerBar: 4, bpm: 92 + r.next() * 34, fifths: ((up * 7 + 65) % 12) - 5, notes };
+  });
+}

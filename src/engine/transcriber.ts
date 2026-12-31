@@ -26,6 +26,8 @@ export const SAME = 0.07;
 const PROPOSE = 5;
 /** The push towards presses of the second opinion on the pedal. */
 const KEEN = 2;
+/** Belief from which a strike is kept even if the next segment did not see it. */
+const CERTAIN = 0.8;
 /** Fainter than any key a player can sound. The network gives such a loudness only to notes that were not played. */
 export const FAINTEST = 12;
 export const DEFAULTS: TranscribeOptions = { stepSeconds: 14, tuningCents: 0, bias: 2 };
@@ -178,7 +180,8 @@ export class Transcriber {
       const list = pitch > 0 ? every.filter((e) => e.velocity >= FAINTEST) : every;
       let prev: Event | undefined;
       list.forEach((e, i) => {
-        if (!e.hasOffset && i !== list.length - 1) return;
+        // Its end was lost where two segments meet. Only a note that was certainly struck is kept all the same.
+        if (!e.hasOffset && i !== list.length - 1 && !(e.belief! >= CERTAIN)) return;
         const c = { ...e };
         if (prev && prev.end > c.start) prev.end = c.start;
         all.push(c); prev = c;

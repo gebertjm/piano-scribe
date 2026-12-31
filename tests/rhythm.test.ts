@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { toBarMidi } from '../src/engine/midi';
 import { LOOSE, performWithBeats } from '../src/sim/piece';
 import { Random } from '../src/sim/random';
-import { compoundPieces, madeUp, repertoire, waltzes } from '../src/sim/repertoire';
+import { compoundPieces, contrasts, madeUp, repertoire, waltzes } from '../src/sim/repertoire';
 import { rhythmScore } from '../src/sim/rhythm-score';
 import { findRhythm, retime, rhythmFromTaps, setMeter, TICKS } from '../src/timing/beats';
 
@@ -32,6 +32,11 @@ describe('pauses', () => {
     expect(bars({ ...LOOSE, hesitation: 0.05 })).toBeGreaterThan(0.85);
     expect(bars({ ...LOOSE, hesitation: 0 })).toBeGreaterThan(0.92);
   });
+});
+test('slow chords between flowing notes keep the tempo', () => {
+  const steady = { drift: 0.02, jitter: 0.008, hesitation: 0 }, found = [201, 202, 203, 204, 205, 206].flatMap((seed) => contrasts(seed).map((w, k) => { const p = performWithBeats(w.notes, seed * 7 + k, steady, w.bpm); return rhythmScore(p.notes, p.beats, 4, findRhythm(p.notes)!); }));
+  expect(mean(found.map((x) => x.rhythm))).toBeGreaterThan(0.97);
+  expect(mean(found.map((x) => x.bars))).toBeGreaterThan(0.93);
 });
 describe('corrections', () => {
   const p = all[1], r = findRhythm(p.notes)!;

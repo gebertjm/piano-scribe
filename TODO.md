@@ -7,6 +7,7 @@
 - 6/8: slow, sparse pieces such as a siciliana are still taken for 3/4. One tap on 6/8 fixes them.
 - Quick waltzes (around 170 quarters a minute) are often read at two thirds of their speed.
 - About one pause in five is still written as extra time, usually half a beat.
+- Slow chords between flowing notes keep the tempo in steady playing (simulated: 95% of bar lines right), less so in free playing (77%). When the player drops or adds a beat, the bar lines after it stay shifted until moved by hand: the app does not write a single shorter bar.
 - A move to the closest key, one sharp or flat away, usually keeps the old signature and gets accidentals instead. "From here", under Fix, Notes, sets a key by hand.
 - The pedal: right 91% of the time on recordings of concert grands (MAESTRO), 93% on one recording of a digital piano, and 84% on simulated pianos without any resonance. A press in broken chords can be a second or so early or late. Very quick changes are missed about one time in five. Recordings written down before this need "Write it again" for the better detection.
 - Pedal marks go under notes and rests of the lower staff only, so a lift during a held chord is written at its end.

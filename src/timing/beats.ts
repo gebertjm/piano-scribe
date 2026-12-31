@@ -56,7 +56,7 @@ export interface Placement { ticks: number[]; period: number[]; cost: number[]; 
  * local tempo; the best path balances simple rhythms, a tempo that changes gradually, and small
  * timing slips. A strike that comes very late can be explained as a pause without slowing the tempo.
  */
-export function place(s: Strike[]): Placement {
+export function place(s: Strike[], loose = TUNE.drift): Placement {
   const P = PHASES.length, S = P * BINS, n = s.length;
   const PHASE_COST = phaseCost(), back: Int32Array[] = [], moved: Uint8Array[] = [];
   let cost = new Float64Array(S);
@@ -79,7 +79,7 @@ export function place(s: Strike[]): Placement {
         if (rough < 0.6) break;
         // Beats passed over without a note make a fast tempo less believable.
         const silent = Math.max(0, b - 1 + (q > 0 ? 1 : 0)), fixed = base + PHASE_COST[q] * (0.6 + TUNE.accent * s[i].accent) + TUNE.silent * silent;
-        const drift = TUNE.drift * Math.sqrt(Math.max(0.5, d / TICKS));
+        const drift = loose * Math.sqrt(Math.max(0.5, d / TICKS));
         for (let k2 = Math.max(0, k - TEMPO_REACH); k2 <= Math.min(BINS - 1, k + TEMPO_REACH); k2++) {
           const want = (d * (PERIOD[k] + PERIOD[k2])) / 2 / TICKS, r = dt - want, sd = Math.sqrt(TUNE.slip ** 2 + (TUNE.stretch * want) ** 2);
           let slip = 0.5 * (r / sd) ** 2 + Math.log(sd / TUNE.slip);
@@ -167,6 +167,9 @@ const fresh = (gap: number[], period: number[]): boolean[] => gap.map((g, i) => 
 /** Weights of the second reading, which tells pauses from long notes (bench/tune-pauses.ts). */
 export const FLOW = { struck: 1.1, skipped: 0.396, pause: 1.54, longer: 1.37, least: 0.105, down: 2.41, slip: 0.0243, stretch: 0.0772, prior: 0.957, keep: 0.837, start: 3.23 };
 
+/** How many gaps either side tell how busy the music is, and how much that counts. */
+export const LOCAL = { reach: 3, power: 0.3 };
+
 /**
  * Reads the rhythm again, knowing the pattern of the piece. A gap on its own could be a long note or
  * a pause, but a beat left empty where this piece nearly always has a note is most likely a pause.
@@ -183,6 +186,9 @@ function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?:
   for (const x of often) before.push(before[before.length - 1] - W.skipped * Math.log(1 - x));
   /** Cost of passing over every place between two strikes, `k` whole bars and a bit apart. */
   const passed = (a: number, c: number, k: number) => (c > a ? before[c] - before[a + 1] : before[S] - before[a + 1] + before[c]) + (k - (c > a ? 0 : 1)) * before[S];
+  // Where the notes around a gap are far apart as well, empty beats are no sign of a pause.
+  const step = p.ticks.map((t, i) => (i ? t - p.ticks[i - 1] : 0)), middle = (x: number[]) => x.sort((a, b) => a - b)[x.length >> 1] ?? 0, common = middle(step.filter((d) => d > 0));
+  const sparse = step.map((_, i) => { const near = [...step.slice(Math.max(1, i - LOCAL.reach), i), ...step.slice(i + 1, i + 1 + LOCAL.reach)].filter((d) => d > 0); return near.length ? Math.min(1, common / middle(near)) ** LOCAL.power : 1; });
   // The pace around each strike, not thrown off by a pause.
   const pace = p.period.map((_, i) => { const near = p.period.slice(Math.max(0, i - 6), i + 7).sort((a, b) => a - b); return near[near.length >> 1]; });
   // Moving every bar line by a beat needs more evidence than moving some of them.
@@ -206,7 +212,7 @@ function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?:
           const r = dt - want, sd = Math.sqrt(W.slip ** 2 + (W.stretch * want) ** 2);
           let slip = 0.5 * (r / sd) ** 2 + Math.log(sd / W.slip);
           if (r > W.least && !(d < (held?.get(i) ?? 0) - 0.01)) slip = Math.min(slip, W.pause + r * W.longer);
-          const v = cost[a] + slip + struck[c] + passed(a, c, k) - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : (W.keep + ((d - was) % TICKS ? SHIFT : 0)) * (anew[i] && p.even?.[i + 1] ? 0.5 : 1));
+          const v = cost[a] + slip + struck[c] + passed(a, c, k) * sparse[i] - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : (W.keep + ((d - was) % TICKS ? SHIFT : 0)) * (anew[i] && p.even?.[i + 1] ? 0.5 : 1));
           if (v < next[c]) { next[c] = v; from[c] = a; step[c] = d; }
         }
       }
@@ -460,7 +466,33 @@ function refine(s: Strike[], p: Placement, r: Rhythm, notes: Note[], held: Map<n
 export function findRhythm(notes: Note[], meter?: Meter): Rhythm | undefined {
   const s = strikes(notes);
   if (s.length < 4) return undefined;
-  return read(s, place(s), notes, meter);
+  const first = place(s), free = read(s, first, notes, meter), slow = slowChords(s);
+  if (slow.filter(Boolean).length < STEADY.least) return free;
+  // Only the slow chords are taken from the steady reading. Elsewhere, as at the end, the tempo may well change.
+  const second = place(s, STEADY.drift), step = (p: Placement, i: number) => p.ticks[i] - p.ticks[i - 1];
+  if (s.filter((_, i) => slow[i] && step(first, i) !== step(second, i)).length < STEADY.apart) return free;
+  let at = first.ticks[0];
+  const both: Placement = { ticks: s.map((_, i) => (i ? (at += step(slow[i] ? second : first, i)) : at)), period: first.period.map((x, i) => (slow[i] ? second.period[i] : x)), cost: first.cost.map((x, i) => (slow[i] ? second.cost[i] : x)) };
+  let steady = read(s, both, notes, meter);
+  // Chords off the beat can look like 6/8, but it is the rest of the piece that tells.
+  if (steady.compound && !free.compound) steady = read(s, both, notes, { beatsPerBar: free.beatsPerBar });
+  const a = wander(free), b = wander(steady);
+  return b.off < STEADY.gain * a.off && b.jump < STEADY.jump * a.jump ? steady : free;
+}
+/**
+ * Slow chords between flowing notes can be taken for a change of tempo. So the piece is read a second time with a tempo
+ * that hardly moves, and that reading is kept if its beats turn out clearly more even: what free playing never does.
+ */
+export const STEADY = { drift: 0.01, gain: 0.75, jump: 1, least: 4, apart: 2, longer: 1.6 };
+/** Chords that stand further apart than the notes of the piece mostly do, among others like them. */
+function slowChords(s: Strike[]): boolean[] {
+  const gap = gaps(s), middle = (x: number[]) => [...x].sort((a, b) => a - b)[x.length >> 1] ?? 0, usual = middle(gap.slice(1).filter((g) => g > 0.13));
+  return s.map((x, i) => x.notes.length > 1 && i > 0 && middle(gap.slice(Math.max(1, i - 2), i + 3)) > STEADY.longer * usual);
+}
+/** How far beats stray from the usual length, and from the one before, in octaves. */
+function wander(r: Rhythm): { off: number; jump: number } {
+  const long = r.beats.slice(1).map((t, i) => Math.log2(Math.max(0.05, t - r.beats[i]))), usual = [...long].sort((a, b) => a - b)[long.length >> 1] ?? 0, mean = (x: number[]) => x.reduce((a, v) => a + Math.min(1, Math.abs(v)), 0) / Math.max(1, x.length);
+  return { off: mean(long.map((v) => v - usual)), jump: mean(long.slice(1).map((v, i) => v - long[i])) };
 }
 /** The whole reading after the first pass over the notes. */
 export function read(s: Strike[], heard: Placement, notes: Note[], meter?: Meter): Rhythm {
