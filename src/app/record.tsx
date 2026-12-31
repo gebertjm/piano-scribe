@@ -29,7 +29,7 @@ function keyEnergy(a: AnalyserNode, buf: Float32Array<ArrayBuffer>, cents: numbe
 
 export function Record() {
   const canvas = useRef<HTMLCanvasElement>(null), stop = useRef<(() => Promise<void>) | undefined>(undefined);
-  const [error, setError] = useState<string>(), [secs, setSecs] = useState(0), [level, setLevel] = useState(-90), [clip, setClip] = useState(false), [live, setLive] = useState(false);
+  const [error, setError] = useState<string>(), [secs, setSecs] = useState(0), [level, setLevel] = useState(-90), [clip, setClip] = useState(false), [live, setLive] = useState(false), [filtered, setFiltered] = useState<boolean>();
 
   useEffect(() => {
     let mic: Mic | undefined, feed: Feed | undefined, lock: WakeLockSentinel | undefined, raf = 0, gone = false, count = 0, saved = 0, cents = 0;
@@ -52,7 +52,7 @@ export function Record() {
       const m = await openMic();
       if (gone) { m.close(); return; }
       mic = m;
-      take.pianoId = piano?.id;
+      take.pianoId = piano?.id; take.filtered = m.processed; setFiltered(m.processed);
       await saveTake(take);
       void navigator.storage?.persist?.();
       void holdScreen(); document.addEventListener('visibilitychange', holdScreen);
@@ -112,7 +112,7 @@ export function Record() {
         <p class="clock num" role="timer">{clock(secs)}</p>
         <div class={`meter ${clip ? 'hot' : ''}`} aria-hidden="true"><i style={{ transform: `scaleX(${meter})` }} /></div>
         <p class="small soft num">{clip ? 'Too loud for the microphone. Move the phone further away.' : j?.error ? `Still recording, but writing down stopped: ${j.error}` : j?.processed ? `Written down to ${clock(j.processed)}` : 'Notes appear about 15 seconds behind you.'}</p>
-        {silent && !error && <NoPiano live />}
+        {silent && !error && <NoPiano live filtered={filtered} />}
       </div>
       {error ? <div class="screen"><p class="note bad" role="alert">{error}</p></div> : <div class="stage"><canvas ref={canvas} aria-label="Notes as they are heard" /></div>}
       <div class="under">{error && !live ? <button class="btn" onClick={() => go('/')}>Back to recordings</button> : <button class="btn main" disabled={!live} onClick={() => void stop.current?.()}>Stop</button>}</div>

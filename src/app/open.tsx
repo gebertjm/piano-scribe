@@ -43,10 +43,11 @@ export function OpenSound({ onError }: { onError(message?: string): void }) {
 }
 
 /** What to try when a recording holds no piano. */
-export function NoPiano({ live }: { live?: boolean }) {
+export function NoPiano({ live, filtered }: { live?: boolean; /** What the phone said about its own speech filter, if this came from its microphone. */ filtered?: boolean }) {
   return (
     <div class="note stack small" role="alert">
       <p><strong>{live ? 'No piano heard so far.' : 'No piano was heard in this recording.'}</strong>{APPLE ? ' The iPhone may be filtering it out, as it does for calls.' : ' Put the phone closer, and check that no headset is connected.'}</p>
+      {filtered !== undefined && <p class="soft">The phone says its call filter is {filtered ? 'on, although the app asked for it to be off' : 'off'}.{APPLE && !filtered ? ' Mic Mode is separate, and the app cannot see it.' : ''}</p>}
       {APPLE && <p class="soft">{live ? 'If you are playing, open Control Center and set Mic Mode to Standard. If that does not help, record' : 'Record'} in Voice Memos instead. Share the recording to Files, then choose Open a file here.</p>}
     </div>
   );

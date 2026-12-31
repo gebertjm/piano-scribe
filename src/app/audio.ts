@@ -8,7 +8,9 @@ export async function openMic(): Promise<Mic> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('This page cannot use the microphone. It has to be opened over https.');
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, voiceIsolation: false, channelCount: 1 } as MediaTrackConstraints });
+    const open = (echoCancellation: ConstrainBoolean) => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: false, autoGainControl: false, voiceIsolation: false, channelCount: 1 } as MediaTrackConstraints });
+    // Demanded, so that a phone cannot quietly ignore it. One that has no such choice is asked again, politely.
+    stream = await open({ exact: false }).catch((e: DOMException) => { if (e.name !== 'OverconstrainedError') throw e; return open(false); });
   } catch (e) {
     throw new Error((e as DOMException).name === 'NotAllowedError' ? 'Microphone access is blocked. Allow it in the site settings, then try again.' : 'No microphone was found.');
   }

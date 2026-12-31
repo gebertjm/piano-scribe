@@ -11,6 +11,8 @@ export interface Take {
   /** `recording` survives a crash or closed tab: the audio is saved as it arrives. */
   status: 'recording' | 'recorded' | 'done';
   pianoId?: string;
+  /** Whether the phone said it was filtering the microphone for speech, for live recordings. */
+  filtered?: boolean;
   /** Listened to several times, for fewer mistakes. */
   closely?: boolean;
   /** Tuning that was corrected for, and where the figure came from. */
