@@ -1,7 +1,9 @@
 /** Which hand (staff) each note belongs to: 0 right, 1 left. */
 const LOW = 43, HIGH = 80, S = HIGH - LOW + 1;
-/** A fast run: this many strikes at least, no further apart than this in seconds, most of them single notes. */
-const RUN = { least: 8, gap: 0.28, single: 0.75 };
+/** A run: this many strikes at least, no further apart than this in seconds, most of them single notes. */
+const RUN = { least: 8, gap: 0.5, single: 0.75 };
+/** Slower than this, a run has to be nearly all single notes, or it is a tune over a bass. */
+const SLOW = { gap: 0.28, single: 0.95 };
 /** What a hand covers without a stretch, in semitones, and how many strikes each way it has to cover at once. */
 const OCTAVE = 12, REACH = 6;
 /** Strikes a hand plays in a row, on average, when a run passes from hand to hand. */
@@ -10,15 +12,16 @@ const TURN = 2.5;
 const ALONE = 16, TRAVEL = 28;
 const span = (p: number[]): number => (p.length ? Math.max(...p) - Math.min(...p) : 0);
 
-/** Fast runs of single notes, such as arpeggios. Gives the notes of each strike, one list for each run. */
-export function fastRuns(tick: number[], time: number[]): number[][][] {
+/** Runs of single notes, such as arpeggios. Gives the notes of each strike, one list for each run. */
+export function runsOf(tick: number[], time: number[]): number[][][] {
   const order = tick.map((_, i) => i).sort((a, b) => tick[a] - tick[b] || time[a] - time[b]), onsets: number[][] = [], out: number[][][] = [];
   for (const i of order) { const g = onsets[onsets.length - 1]; if (g && tick[g[0]] === tick[i]) g.push(i); else onsets.push([i]); }
   for (let a = 0, b; a < onsets.length; a = b) {
     b = a + 1;
     while (b < onsets.length && onsets[b].length <= 2 && onsets[b - 1].length <= 2 && time[onsets[b][0]] - time[onsets[b - 1][0]] < RUN.gap) b++;
     const run = onsets.slice(a, b);
-    if (run.length >= RUN.least && run.filter((o) => o.length === 1).length >= RUN.single * run.length) out.push(run);
+    const slow = time[run[run.length - 1][0]] - time[run[0][0]] > SLOW.gap * (run.length - 1);
+    if (run.length >= RUN.least && run.filter((o) => o.length === 1).length >= (slow ? SLOW : RUN).single * run.length) out.push(run);
   }
   return out;
 }

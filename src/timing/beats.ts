@@ -4,7 +4,7 @@ import type { Note } from '../engine/types';
 export const TICKS = 12;
 
 /** Notes struck together, as one musical event. */
-export interface Strike { time: number; notes: number[]; accent: number }
+export interface Strike { time: number; notes: number[]; accent: number; /** Whether it counted as low for the piece. */ bass?: boolean }
 
 export interface Rhythm {
   /** Time of every beat, in seconds. The first bar starts at `beats[firstDownbeat]`. */
@@ -45,11 +45,11 @@ export function strikes(notes: Note[], gap = 0.045): Strike[] {
     const long = Math.min(1, Math.max(...g.map((i) => notes[i].end - notes[i].start)) / 1.5);
     // The strike happens when most of its notes sound, not when the first finger lands.
     const times = g.map((i) => notes[i].start).sort((a, b) => a - b);
-    return { time: times[times.length >> 1], notes: g, accent: 0.3 * Math.min(1, (g.length - 1) / 2) + 0.35 * bass + 0.15 * loud + 0.2 * long };
+    return { time: times[times.length >> 1], notes: g, accent: 0.3 * Math.min(1, (g.length - 1) / 2) + 0.35 * bass + 0.15 * loud + 0.2 * long, bass: !!bass };
   });
 }
 
-export interface Placement { ticks: number[]; period: number[]; cost: number[] }
+export interface Placement { ticks: number[]; period: number[]; cost: number[]; /** Strikes that carry on an even run. */ even?: boolean[] }
 
 /**
  * Finds the rhythm and the tempo curve together. Each strike is given a place within the beat and a
@@ -112,11 +112,15 @@ const EVEN = { least: 12, reach: 5, share: 0.8, apart: 2.6, fast: 0.17, near: [0
  * Runs, like arpeggios, are written in one note value even when the fingers are not quite even. Taken gap by
  * gap, a slower stretch looks like longer notes. Here each gap is counted in steps of the run around it instead.
  * Only for notes so fast that uneven fingers blur their lengths, and only where all are much alike.
+ * What comes after a run keeps the place within the beat that it had.
  */
 export function evenRuns(s: Strike[], p: Placement): Placement {
   const n = s.length, gap = s.map((x, i) => (i ? x.time - s[i - 1].time : 0)), step = p.ticks.map((t, i) => (i ? t - p.ticks[i - 1] : 0)), period = [...p.period];
   const usual = (i: number, a: number, b: number) => { const near = gap.slice(Math.max(a, i - EVEN.reach), Math.min(b, i + EVEN.reach + 1)).sort((x, y) => x - y); return near[near.length >> 1]; };
-  let changed = false;
+  const even = new Array<boolean>(n).fill(false);
+  let found = false;
+  // The tempo of the rest of the piece, which a run should not double: its notes get shorter values instead.
+  const slow = p.period.filter((_, i) => i && gap[i] > EVEN.fast).sort((x, y) => x - y), tempo = slow.length >= EVEN.least ? slow[slow.length >> 1] : 60 / TUNE.centre;
   for (let a = 1; a < n; ) {
     // A run is one key at a time (two may fall together), with no gap far from the ones before it.
     let b = a;
@@ -128,19 +132,38 @@ export function evenRuns(s: Strike[], p: Placement): Placement {
         // The note value that most of the run was given, in its steps.
         const votes = new Map<number, number>();
         steps.forEach((x, k) => { const u = step[a + k] / x; if (u > 0) votes.set(u, (votes.get(u) ?? 0) + 1); });
-        const unit = [...votes].filter(([u]) => u === 3 || u === 4 || u === 6 || u === 12).sort((x, y) => y[1] - x[1])[0]?.[0];
-        if (unit) steps.forEach((x, k) => { if (step[a + k] !== x * unit) changed = true; step[a + k] = x * unit; period[a + k] = (pace[k] * TICKS) / unit; });
+        let unit = [...votes].filter(([u]) => u === 3 || u === 4 || u === 6 || u === 12).sort((x, y) => y[1] - x[1])[0]?.[0];
+        const off = (u: number) => Math.abs(Math.log2((middle * TICKS) / u / tempo));
+        while (unit && unit % 6 === 0 && off(unit / 2) < off(unit)) unit /= 2;
+        if (unit) {
+          let moved = 0;
+          steps.forEach((x, k) => { moved += x * unit - step[a + k]; step[a + k] = x * unit; period[a + k] = (pace[k] * TICKS) / unit; even[a + k] = found = true; });
+          // The pause after the run takes up the difference.
+          if (b < n) { const back = ((moved % TICKS) + TICKS) % TICKS; step[b] += step[b] > back ? -back : TICKS - back; }
+        }
       }
     }
     a = Math.max(b, a + 1);
   }
-  if (!changed) return p;
+  if (!found) return p;
   let at = p.ticks[0];
-  return { ticks: step.map((d) => (at += d)), period, cost: p.cost };
+  return { ticks: step.map((d) => (at += d)), period, cost: p.cost, even };
 }
 
 /** Extra cost of changing where everything from here on falls within the beat. */
 const SHIFT = 0.35;
+/** How close two notes of an even run have to be to count as struck together. Elsewhere, notes this fast may be a spread chord. */
+const TOGETHER = 0.06;
+/** A fresh start: a silence this many beats long, and this many times the gaps around it. Then how many strikes a phrase needs, what starting on the beat is worth, how much simpler it has to read, and how far its last note may be drawn out. */
+const FRESH = { beats: 1, longer: 2.2, least: 6, start: 0.85, gain: 0.5, linger: 2.3 };
+/** The usual gap around strike `i`, itself left out. */
+function usualGap(gap: number[], i: number): number {
+  const near = [...gap.slice(Math.max(1, i - 4), i), ...gap.slice(i + 1, i + 5)].sort((a, b) => a - b);
+  return near[near.length >> 1] ?? 0;
+}
+const gaps = (s: Strike[]): number[] => s.map((x, i) => (i ? x.time - s[i - 1].time : Infinity));
+/** Which strikes start afresh after a clear silence. */
+const fresh = (gap: number[], period: number[]): boolean[] => gap.map((g, i) => !i || (g >= FRESH.beats * period[i] && g > FRESH.longer * usualGap(gap, i)));
 /** Weights of the second reading, which tells pauses from long notes (bench/tune-pauses.ts). */
 export const FLOW = { struck: 1.1, skipped: 0.396, pause: 1.54, longer: 1.37, least: 0.105, down: 2.41, slip: 0.0243, stretch: 0.0772, prior: 0.957, keep: 0.837, start: 3.23 };
 
@@ -165,11 +188,12 @@ function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?:
   // Moving every bar line by a beat needs more evidence than moving some of them.
   const began = spotOf(p.ticks[0]);
   let cost = Float64Array.from(struck, (x, c) => x - (down && c === 0 ? W.down * down[0] : 0) + (c === began ? 0 : W.start));
-  const back: Int16Array[] = [], moved: Int32Array[] = [], local = [cost.slice()];
+  // The silence before an even run was measured before the run was evened, so it may well be wrong.
+  const anew = fresh(gaps(s), pace), back: Int16Array[] = [], moved: Int32Array[] = [], local = [cost.slice()];
   for (let i = 1; i < n; i++) {
     const dt = s[i].time - s[i - 1].time, next = new Float64Array(S).fill(Infinity), from = new Int16Array(S), step = new Int32Array(S), per = (pace[i] + pace[i - 1]) / 2, was = p.ticks[i] - p.ticks[i - 1];
     for (let a = 0; a < S; a++) {
-      if (dt < 0.13) { const c = cost[a] + TUNE.grace + (dt / 0.05) ** 2 * 0.5; if (c < next[a]) { next[a] = c; from[a] = a; step[a] = 0; } }
+      if (dt < (p.even?.[i] ? TOGETHER : 0.13)) { const c = cost[a] + TUNE.grace + (dt / 0.05) ** 2 * 0.5; if (c < next[a]) { next[a] = c; from[a] = a; step[a] = 0; } }
       for (let k = 0; ; k++) {
         const least = k * size + (k ? 0 : 1);
         if (k && ((least - size) * per) / TICKS > dt * 1.6 + 0.2) break;
@@ -182,7 +206,7 @@ function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?:
           const r = dt - want, sd = Math.sqrt(W.slip ** 2 + (W.stretch * want) ** 2);
           let slip = 0.5 * (r / sd) ** 2 + Math.log(sd / W.slip);
           if (r > W.least && !(d < (held?.get(i) ?? 0) - 0.01)) slip = Math.min(slip, W.pause + r * W.longer);
-          const v = cost[a] + slip + struck[c] + passed(a, c, k) - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : W.keep + ((d - was) % TICKS ? SHIFT : 0));
+          const v = cost[a] + slip + struck[c] + passed(a, c, k) - (down && c === 0 ? W.down * down[i] : 0) + (d === was ? 0 : (W.keep + ((d - was) % TICKS ? SHIFT : 0)) * (anew[i] && p.even?.[i + 1] ? 0.5 : 1));
           if (v < next[c]) { next[c] = v; from[c] = a; step[c] = d; }
         }
       }
@@ -197,7 +221,7 @@ function settle(s: Strike[], p: Placement, bar: number, phases: number[], down?:
   for (let i = n - 1; i > 0; i--) path[i - 1] = back[i - 1][path[i]];
   ticks[0] = spots[path[0]];
   for (let i = 1; i < n; i++) ticks[i] = ticks[i - 1] + moved[i - 1][path[i]];
-  return { ticks, period: pace, cost: p.cost };
+  return { ticks, period: pace, cost: p.cost, even: p.even };
 }
 
 /**
@@ -216,6 +240,41 @@ function heldNotes(p: Placement): Map<number, number> {
   return out;
 }
 const REGULAR = 4;
+
+/**
+ * How long a silence lasts in beats is anyone's guess, so a phrase after one may fall anywhere within the beat.
+ * Each is moved, by less than a beat, to where it reads most simply. The silence before it takes up the difference.
+ */
+function freshStarts(s: Strike[], p: Placement, notes: Note[], compound: boolean): number[] {
+  const n = s.length, { ticks, period } = p, gap = gaps(s), out = [...ticks], spots = compound ? THIRDS : PHASES;
+  const starts = fresh(gap, period).flatMap((x, i) => (x ? [i] : []));
+  const prices = compound ? [0, TUNE.quarter, TUNE.half, TUNE.quarter, TUNE.half, TUNE.quarter] : phaseCost(), price = (t: number) => prices[spots.indexOf(((t % TICKS) + TICKS) % TICKS)] ?? Infinity;
+  const deep = s.map((x) => Math.min(...x.notes.map((k) => notes[k].pitch)));
+  let later = 0;
+  starts.forEach((a, k) => {
+    // Players linger before the last note of a phrase, so its place says little about the rest.
+    const b = starts[k + 1] ?? n, before = gap.slice(Math.max(a + 1, b - 7), b - 1).sort((x, y) => x - y), drawn = gap[b - 1] / (before[before.length >> 1] ?? Infinity);
+    const lingers = b - a > FRESH.least && drawn > 1.3 && drawn < FRESH.linger;
+    // Within a phrase it is the lowest note that carries the beat, not every low one.
+    const lowest = Math.min(...deep.slice(a, b)), weight = s.slice(a, b).map((x, i) => 0.6 + TUNE.accent * (x.accent + 0.35 * (Number(deep[a + i] === lowest) - Number(!!x.bass)))), cost = (by: number) => {
+      let c = (((ticks[a] + by) % TICKS) + TICKS) % TICKS ? FRESH.start : 0;
+      for (let i = a; i < (lingers ? b - 1 : b); i++) c += price(ticks[i] + by) * weight[i - a];
+      return c;
+    };
+    let best = 0;
+    if (b - a >= FRESH.least) {
+      let least = cost(0) - FRESH.gain;
+      for (const by of [-6, 6, -4, 4, -3, 3, -2, 2, 8, 9]) { const c = cost(by); if (c < least) { least = c; best = by; } }
+    }
+    // Never into the phrase before, nor less than a beat after it when a run begins: then a beat later.
+    let by = best + later;
+    if (a) while (ticks[a] + by < out[a - 1] + (p.even?.[a + 1] ? TICKS : Math.min(TICKS / 2, ticks[a] - ticks[a - 1]))) { by += TICKS; later += TICKS; }
+    for (let i = a; i < b; i++) out[i] += by;
+    // It is written as one more even step if that is the simpler place for it.
+    if (lingers) { const even = out[b - 2] + ticks[b - 2] - ticks[b - 3]; if (even > out[b - 2] && price(even) < price(out[b - 1])) out[b - 1] = even; }
+  });
+  return out;
+}
 
 /** Time of each beat, read off the strikes on it or drawn between its neighbours. */
 function beatTimes(s: Strike[], p: Placement): number[] {
@@ -389,7 +448,8 @@ function refine(s: Strike[], p: Placement, r: Rhythm, notes: Note[], held: Map<n
   const mean = score.reduce((a, b) => a + b, 0) / score.length, sd = Math.sqrt(score.reduce((a, b) => a + (b - mean) ** 2, 0) / score.length) || 1;
   // Off the beat is no place for a bar to start: worse than an ordinary beat, or all could slip by half a beat.
   const down = at.map((t) => (t % TICKS ? -1 : ((score[t / TICKS] ?? mean) - mean) / sd));
-  const q = settle(s, { ticks: at.map((t) => t - r.firstDownbeat * TICKS), period: p.period.map((x) => x * size), cost: p.cost }, m, r.compound ? THIRDS : PHASES, down, new Map([...held].map(([i, x]) => [i, x / size])));
+  const q = settle(s, { ticks: at.map((t) => t - r.firstDownbeat * TICKS), period: p.period.map((x) => x * size), cost: p.cost, even: p.even }, m, r.compound ? THIRDS : PHASES, down, new Map([...held].map(([i, x]) => [i, x / size])));
+  q.ticks = freshStarts(s, q, notes, !!r.compound);
   // Start on the beat of the first note, not on an empty bar.
   const lead = Math.floor(q.ticks[0] / TICKS);
   q.ticks = q.ticks.map((t) => t - lead * TICKS);

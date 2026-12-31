@@ -1,6 +1,6 @@
 import type { Transcription } from '../engine/types';
 import { TICKS, type Rhythm } from '../timing/beats';
-import { fastRuns, shareRun, splitHands } from './hands';
+import { runsOf, shareRun, splitHands } from './hands';
 import { findKey, spell, type Key, type Spelled } from './key';
 
 /** Lengths are counted in 24ths of a beat, which fits thirty-seconds and sextuplets. In 6/8 the beat is a dotted quarter. */
@@ -144,7 +144,7 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
   open.forEach((i, k) => { hands[i] = split[k] as 0 | 1; });
   // An arpeggio that passes from hand to hand: each takes what lies within an octave, and every note ends where the next begins.
   const until = new Map<number, number>();
-  for (const run of fastRuns(tick, notes.map((n) => n.start))) {
+  for (const run of runsOf(tick, notes.map((n) => n.start))) {
     if (new Set(run.flat().map((i) => hands[i])).size < 2) continue;
     const share = shareRun(run, notes.map((n) => n.pitch), hands);
     if (!share) continue;
@@ -168,7 +168,7 @@ export function writeScore({ notes, pedals }: Transcription, r: Rhythm, fifths?:
       const mine = all.filter((e) => barOf(e.at) === bar), held = new Set<number>();
       mine.forEach((e) => {
         const next = all[all.indexOf(e) + 1];
-        if (next) for (const k of e.notes) if (release[k] < Infinity && release[k] - next.at >= 0.8 * quarter && next.at < startOf(bar) + per) held.add(k);
+        if (next) for (const k of e.notes) if (!until.has(k) && release[k] < Infinity && release[k] - next.at >= 0.8 * quarter && next.at < startOf(bar) + per) held.add(k);
       });
       const others = mine.flatMap((e) => e.notes).filter((k) => !held.has(k)), spots = (a: number[]) => new Set(a.map((k) => tick[k])).size, mid = (a: number[]) => a.reduce((n, k) => n + notes[k].pitch, 0) / a.length;
       // Notes held under or over moving ones get their own voice. If nearly everything is held, it is one line played smoothly.

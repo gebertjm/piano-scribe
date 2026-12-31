@@ -71,7 +71,7 @@ test('a song on four plain chords gets the signature its notes fit', () => {
   }
 });
 
-describe('fast arpeggios', () => {
+describe('arpeggios', () => {
   /** Up and down again over F, G, A minor and G, twice each, with the hand that plays each note. */
   const play = (left: number[], right: number[], from = 29) => {
     const hands: number[] = [], pitches: number[] = [];
@@ -99,6 +99,14 @@ describe('fast arpeggios', () => {
   });
   test('are written as one line, without notes held over the other hand', () => {
     for (const b of both.s.bars) for (const v of b.voices) { expect(v.voice).toBe(0); for (const p of v.pieces) if (p.heads.length) expect(p.length).toBe(6); }
+  });
+  test('are written the same way played slowly, also with the pedal down', () => {
+    const slowly = both.notes.map((n) => ({ ...n, start: 0.5 + (n.start - 0.5) * 2.3, end: 0.5 + (n.start - 0.5) * 2.3 + 0.36 })), r = { ...both.r, beats: both.r.beats.map((t) => 0.5 + (t - 0.5) * 2.3) };
+    for (const pedals of [[], [{ start: 0.4, end: 60, kind: 'sustain' as const }]]) {
+      const s = writeScore({ notes: slowly, pedals }, r);
+      expect(s.hands).toEqual(both.hands);
+      for (const b of s.bars) for (const v of b.voices) { expect(v.voice).toBe(0); for (const p of v.pieces) if (p.heads.length) expect(p.length).toBe(6); }
+    }
   });
   test('put the upper staff in the bass clef for as long as it is low, and no longer', () => {
     expect(both.s.bars.every((b) => b.clefs.join('') === 'FF')).toBe(true);

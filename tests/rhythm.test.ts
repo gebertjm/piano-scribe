@@ -76,6 +76,33 @@ test('fast arpeggios from uneven fingers are written in one note value', () => {
   expect(mean(steps)).toBeGreaterThan(0.9);
 });
 
+// Practising: the same arpeggio up and down, slowly and then fast, with a breath of any length between.
+describe('arpeggios practised with breaths between', () => {
+  const LOW = [0, 7, 12, 16, 19, 24], UP = [...LOW, ...LOW.slice(1, -1).reverse()];
+  const session = (seed: number, speeds: number[]) => {
+    const r = new Random(seed), notes: { start: number; end: number; pitch: number; velocity: number; phrase: number }[] = [];
+    let t = 0.5;
+    speeds.forEach((step, phrase) => {
+      for (const d of [...UP, ...UP, 0]) { const g = step * (1 + 0.09 * r.normal()); notes.push({ start: t, end: t + g * 1.1, pitch: 29 + d, velocity: 65, phrase }); t += g; }
+      t += 0.8 + 1.2 * r.next();
+    });
+    const at = findRhythm(notes)!.position;
+    return speeds.map((_, k) => { const own = notes.flatMap((n, i) => (n.phrase === k ? [at[i]] : [])); return { start: own[0] % TICKS, steps: own.slice(1).map((x, i) => x - own[i]) }; });
+  };
+  const usual = (steps: number[]) => [...steps].sort((a, b) => a - b)[steps.length >> 1], sessions = (speeds: number[]) => Array.from({ length: 12 }, (_, k) => session(k + 1, speeds)).flat();
+  test('start on the beat after every breath', () => {
+    const all = sessions([0.38, 0.38, 0.14, 0.14, 0.38, 0.14]);
+    expect(all.filter((p) => p.start === 0).length / all.length).toBeGreaterThan(0.95);
+  });
+  test('are written in one note value, in even notes', () => {
+    const all = sessions([0.38, 0.38, 0.14, 0.14, 0.38, 0.14]);
+    expect(mean(all.map((p) => p.steps.filter((x) => x === usual(p.steps)).length / p.steps.length))).toBeGreaterThan(0.95);
+  });
+  test('get shorter notes when played faster, not a faster beat', () => {
+    for (let seed = 1; seed <= 6; seed++) { const [slow, fast] = session(seed, [0.38, 0.14, 0.38, 0.14]).map((p) => usual(p.steps)); expect(slow, `seed ${seed}`).toBeGreaterThan(fast); }
+  });
+});
+
 describe('6/8', () => {
   const play = (w: ReturnType<typeof repertoire>[number], seed: number) => ({ w, ...performWithBeats(w.notes, seed, LOOSE, w.bpm) });
   const six = [51, 52, 53].flatMap((s) => compoundPieces(s).map((w, k) => play(w, s * 7 + k)));
