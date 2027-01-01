@@ -511,9 +511,16 @@ function refine(s: Strike[], p: Placement, r: Rhythm, notes: Note[], held: Map<n
 export function findRhythm(notes: Note[], meter?: Meter): Rhythm | undefined {
   const s = strikes(notes);
   if (s.length < 4) return undefined;
-  const slow = slowChords(s).filter(Boolean).length >= STEADY.least;
-  const r = choose(s, place(s), slow ? place(s, STEADY.drift) : undefined, notes, meter);
-  return meter && !meter.beatsPerBar ? r : mend(s, r, notes, !!meter);
+  const slow = slowStretches(s).length > 0;
+  const first = place(s), last = (r: Rhythm) => (meter && !meter.beatsPerBar ? r : mend(s, r, notes, !!meter));
+  const ways = readings(s, first, slow ? place(s, STEADY.drift) : undefined, notes, meter).map(last);
+  if (!slow) return ways[0];
+  // Each way so far can have the tempo carried through its slow chords.
+  const more = ways.flatMap((r) => STEADY.paces.flatMap((by) => carried(s, r, by, notes, meter) ?? [])).map((r) => ({ r, by: strayed(s, r, notes) })).sort((a, b) => a.by - b.by);
+  ways.push(...more.slice(0, 2).map((x) => last(x.r)));
+  let best = ways[0], least = strayed(s, best, notes) - STEADY.sure;
+  for (const r of ways.slice(1)) { const by = strayed(s, r, notes); if (by < least) { least = by; best = r; } }
+  return best;
 }
 /** Weights of the last look: what bars standing out are worth, what beats off the beat cost, what a change has to gain, how long a pause has to be in seconds, and what keeping the meter is worth. */
 export const MEND = { bars: 1, off: 0.3, gain: 0.4, least: 0.22, same: 0.5, start: 10, rounds: 4, odd: 1.35, pairs: 6, work: 30000 };
@@ -562,30 +569,76 @@ export function mend(s: Strike[], r: Rhythm, notes: Note[], fixed = false): Rhyt
   const pace = paces(), p: Placement = { ticks: at, period: pace, cost: at.map(() => 0) }, w = written(s, p, notes, beatTimes(s, p));
   return { ...w, confidence: w.beats.map((_, i) => r.confidence[Math.min(i, r.confidence.length - 1)]), beatsPerBar: now.beatsPerBar, ...(r.compound ? { compound: true as const } : {}), firstDownbeat: now.firstDownbeat };
 }
-/** The better of the readings that follow from a free and a steady first pass. */
-export function choose(s: Strike[], first: Placement, second: Placement | undefined, notes: Note[], meter?: Meter): Rhythm {
+/** The same reading with the tempo of the flowing notes carried straight through the slow chords between them, `by` times as slow. */
+function carried(s: Strike[], r: Rhythm, by: number, notes: Note[], meter?: Meter): Rhythm | undefined {
+  const slow = slowChords(s), ends = new Map(slowStretches(s)), at = s.map((x) => r.position[x.notes[0]]), gap = gaps(s), n = s.length, grid = r.compound ? TICKS / 3 : TICKS / 2, out = at.slice();
+  const pace = (i: number) => (gap[i] * TICKS) / (at[i] - at[i - 1]), middle = (x: number[]) => x.sort((a, b) => a - b)[x.length >> 1];
+  let moved = 0, changed = false;
+  for (let i = 1; i < n; i++) {
+    const end = ends.get(i);
+    if (!end) { out[i] = at[i] + moved; continue; }
+    const near = (from: number, to: number) => { const x: number[] = []; for (let k = Math.max(1, from); k < Math.min(n, to); k++) if (!slow[k] && at[k] > at[k - 1]) x.push(pace(k)); return x.length > 2 ? middle(x) : undefined; };
+    const before = near(i - 12, i), after = near(end, end + 12);
+    if (before === undefined || after === undefined) { out[i] = at[i] + moved; continue; }
+    const a = before, b = after, whole = s[end - 1].time - s[i - 1].time;
+    for (let k = i; k < end; k++) {
+      const there = (s[k].time - s[i - 1].time) / whole, step = gap[k] < TOO_CLOSE ? at[k] - at[k - 1] : Math.max(grid, Math.round((gap[k] * TICKS) / ((a + (b - a) * there) * by) / grid) * grid);
+      out[k] = out[k - 1] + step;
+    }
+    const next = out[end - 1] - at[end - 1];
+    if (next !== moved || out.slice(i, end).some((t, k) => t !== at[i + k] + moved)) changed = true;
+    moved = next; i = end - 1;
+  }
+  if (!changed) return undefined;
+  const p: Placement = { ticks: out, period: gap.map((g, i) => (i && out[i] > out[i - 1] ? (g * TICKS) / (out[i] - out[i - 1]) : 0.6)), cost: out.map(() => 0) }, beats = beatTimes(s, p);
+  const { clear: _, ...bars } = findBars(s, out, notes, beats.length, r.compound ? r.beatsPerBar : meter?.beatsPerBar || undefined);
+  return { ...written(s, p, notes, beats), ...bars, ...(r.compound ? { compound: true as const } : {}) };
+}
+/** Strikes closer than this belong to one chord that was spread. */
+const TOO_CLOSE = 0.13;
+/** How uneven the beats of a finished reading are, less what speaks for its bars. */
+function strayed(s: Strike[], r: Rhythm, notes: Note[]): number {
+  const at = s.map((x) => r.position[x.notes[0]]), { off, jump } = wander(r);
+  // Phrases after a silence start on the beat.
+  const anew = fresh(gaps(s), s.map(() => (r.beats[r.beats.length - 1] - r.beats[0]) / Math.max(1, r.beats.length - 1))).map((x, i) => x && at[i] % TICKS !== 0), late = anew.filter(Boolean).length;
+  return off + jump + STEADY.start * late - STEADY.bars * findBars(s, at, notes, Math.max(2, Math.floor(at[at.length - 1] / TICKS) + 1), r.beatsPerBar).clear;
+}
+/** The reading that follows from a free first pass, and the one from a steady first pass if that differs. */
+export function readings(s: Strike[], first: Placement, second: Placement | undefined, notes: Note[], meter?: Meter): Rhythm[] {
   const free = read(s, first, notes, meter), slow = slowChords(s);
-  if (!second) return free;
+  if (!second) return [free];
   // Only the slow chords are taken from the steady reading. Elsewhere, as at the end, the tempo may well change.
   const step = (p: Placement, i: number) => p.ticks[i] - p.ticks[i - 1];
-  if (s.filter((_, i) => slow[i] && step(first, i) !== step(second, i)).length < STEADY.apart) return free;
+  if (s.filter((_, i) => slow[i] && step(first, i) !== step(second, i)).length < STEADY.apart) return [free];
   let at = first.ticks[0];
   const both: Placement = { ticks: s.map((_, i) => (i ? (at += step(slow[i] ? second : first, i)) : at)), period: first.period.map((x, i) => (slow[i] ? second.period[i] : x)), cost: first.cost.map((x, i) => (slow[i] ? second.cost[i] : x)) };
   let steady = read(s, both, notes, meter);
   // Chords off the beat can look like 6/8, but it is the rest of the piece that tells.
   if (steady.compound && !free.compound) steady = read(s, both, notes, { beatsPerBar: free.beatsPerBar });
-  const a = wander(free), b = wander(steady);
-  return b.off < STEADY.gain * a.off && b.jump < STEADY.jump * a.jump ? steady : free;
+  return [free, steady];
 }
 /**
  * Slow chords between flowing notes can be taken for a change of tempo. So the piece is read a second time with a tempo
  * that hardly moves, and that reading is kept if its beats turn out clearly more even: what free playing never does.
  */
-export const STEADY = { drift: 0.01, gain: 0.75, jump: 1, least: 4, apart: 2, longer: 1.6 };
+export const STEADY = { drift: 0.01, bars: 0.05, sure: 0.035, start: 0.15, paces: [0.94, 1, 1.06], least: 4, share: 0.65, apart: 2, longer: 1.6 };
 /** Chords that stand further apart than the notes of the piece mostly do, among others like them. */
 export function slowChords(s: Strike[]): boolean[] {
   const gap = gaps(s), middle = (x: number[]) => [...x].sort((a, b) => a - b)[x.length >> 1] ?? 0, usual = middle(gap.slice(1).filter((g) => g > 0.13));
   return s.map((x, i) => x.notes.length > 1 && i > 0 && middle(gap.slice(Math.max(1, i - 2), i + 3)) > STEADY.longer * usual);
+}
+/** Where slow chords follow one another: from which strike up to which. A quicker step between two of them does not end it, but chords that take turns with single notes are something else. */
+function slowStretches(s: Strike[]): [number, number][] {
+  const slow = slowChords(s), out: [number, number][] = [];
+  for (let i = 1; i < s.length; i++) {
+    if (!slow[i]) continue;
+    let end = i;
+    while (end < s.length && (slow[end] || slow[end + 1])) end++;
+    const many = slow.slice(i, end).filter(Boolean).length;
+    if (many >= STEADY.least && many >= STEADY.share * (end - i)) out.push([i, end]);
+    i = end;
+  }
+  return out;
 }
 /** How far beats stray from the usual length, and from the one before, in octaves. */
 function wander(r: Rhythm): { off: number; jump: number } {

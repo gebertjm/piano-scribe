@@ -52,6 +52,10 @@ test('slow chords between flowing notes keep the tempo', () => {
   expect(mean(found.map((x) => x.rhythm))).toBeGreaterThan(0.97);
   expect(mean(found.map((x) => x.bars))).toBeGreaterThan(0.93);
 });
+test('slow chords keep the tempo in loose playing too', () => {
+  const found = Array.from({ length: 8 }, (_, k) => 301 + k).flatMap((seed) => contrasts(seed).map((w, k) => { const p = performWithBeats(w.notes, seed * 7 + k, { drift: 0.05, jitter: 0.015, hesitation: 0.03 }, w.bpm); return rhythmScore(p.notes, p.beats, 4, findRhythm(p.notes)!); }));
+  expect(mean(found.map((x) => x.rhythm))).toBeGreaterThan(0.9);
+});
 describe('corrections', () => {
   const p = all[1], r = findRhythm(p.notes)!;
   test('every correction keeps beats in order and notes on them', () => {
